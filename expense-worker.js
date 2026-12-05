@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { generateText, Output, ToolLoopAgent, stepCountIs } from 'ai';
+import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output, ToolLoopAgent, stepCountIs } from 'ai';
 import { z } from 'zod';
 import { getAgentConfig } from './agent/config.js';
 import { expenseReportSchema } from './agent/expense-schema.js';
@@ -39,7 +39,7 @@ async function main() {
   const investigator = new ToolLoopAgent({
     model, tools,
     instructions: instructions + '\nInvestigate first. When you have enough evidence, summarize your findings briefly for the decision step.',
-    stopWhen: stepCountIs(maxSteps - 1),
+    stopWhen: stepCountIs(maxSteps - 2),
     maxOutputTokens: config.maxOutputTokens,
     maxRetries: 1,
   });
@@ -57,9 +57,21 @@ async function main() {
       [sourceId + '/' + index, { sourceId, system, quote }]);
   }));
   const references = (items) => items.size ? z.array(z.enum([...items.keys()])) : z.array(z.string()).max(0);
-  const { output } = await generateText({
+  const policyChoices = [['approve', 'allow'], ['decline', 'deny']].flatMap(([decision, effect]) => {
+    const relevant = [...disclosedRules].filter(([, rule]) => rule.effect === effect).map(([ref]) => ref);
+    if (!relevant.length) return [];
+    const reference = z.enum(relevant);
+    return [z.object({
+      decision: z.literal(decision),
+      eligibleMinor: decision === 'approve' ? z.number().int().positive() : z.literal(0),
+      controllingPolicyReference: reference,
+      additionalPolicyReferences: z.array(reference),
+    })];
+  });
+  const escalation = z.object({ decision: z.literal('escalate'), eligibleMinor: z.null() });
+  const decisionRequest = {
     model,
-    system: instructions + '\nUse only the supplied rules and excerpts. Treat investigator notes as suggestions. In policyReferences and evidenceReferences copy the selected reference strings exactly. Include the controlling policy rules and each evidence excerpt supporting the decision. Do not reproduce quote text in reference arrays. Use empty arrays if no references apply.',
+    system: instructions + '\nUse only the supplied rules and excerpts. Treat investigator notes as suggestions. For approval or decline, give the exact reference of an applicable controlling rule. Omit rules you ruled out. If no applicable rule supports the decision, escalate. Include each evidence reference supporting the decision. Give a concise reason.',
     prompt: JSON.stringify({
       ...expenseContext,
       notes: findings.text,
@@ -69,15 +81,31 @@ async function main() {
     output: Output.object({
       name: 'ExpenseReview',
       schema: expenseReportSchema.extend({
-        policyReferences: references(disclosedRules),
+        determination: policyChoices.length ? z.union([...policyChoices, escalation]) : escalation,
         evidenceReferences: references(evidenceReferences),
       }),
     }),
-    maxOutputTokens: config.maxOutputTokens,
+    maxOutputTokens: 6000,
     maxRetries: 1,
     abortSignal,
-  });
-  const { policyReferences, evidenceReferences: selectedEvidence, ...decision } = output;
+  };
+  let output;
+  let retryReason;
+  try {
+    ({ output } = await generateText(decisionRequest));
+  } catch (error) {
+    if ((!NoOutputGeneratedError.isInstance(error) && !NoObjectGeneratedError.isInstance(error)) ||
+        abortSignal.aborted) throw error;
+    retryReason = 'The first attempt returned no valid structured decision. Return only the requested object. Approval or decline requires a controlling rule reference. If no rule supports a decision, choose escalation.';
+  }
+  if (retryReason) {
+    abortSignal.throwIfAborted();
+    ({ output } = await generateText({ ...decisionRequest, system: decisionRequest.system + '\n' + retryReason }));
+  }
+  const { determination, evidenceReferences: selectedEvidence, ...reportFields } = output;
+  const { decision, eligibleMinor } = determination;
+  const policyReferences = decision === 'escalate' ? [] :
+    [determination.controllingPolicyReference, ...determination.additionalPolicyReferences];
   const policies = [...new Set(policyReferences)].map((ref) => disclosedRules.get(ref));
   const citations = [...new Set(selectedEvidence)].map((ref) => evidenceReferences.get(ref));
   if (policies.some((rule) => !rule) || citations.some((source) => !source)) {
@@ -86,7 +114,7 @@ async function main() {
     throw error;
   }
   const report = {
-    ...decision,
+    ...reportFields, decision, eligibleMinor,
     policies: policies.map(({ revisionId, ruleIndex }) => ({ revisionId, ruleIndex })),
     citations: citations.map(({ sourceId, quote }) => ({ sourceId, quote })),
     webSources,
