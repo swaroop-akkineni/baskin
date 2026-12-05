@@ -151,4 +151,17 @@ Baskin using the configured budget limits.
 Customize expense review in [agent/expense-instructions.md](agent/expense-instructions.md)
 and [agent/expense-tools.js](agent/expense-tools.js).
 
+### Expense review evals
+
+Run `npm test` for deterministic replays of the two finance and HR travel
+cases, the two merchant research cases, and their ambiguity controls. The
+scripted model responses exercise the worker, tools, citations, and server-side
+decision checks.
+
+To score the actual model on the same synthetic cases, configure
+`MODEL_API_KEY` or `OPENAI_API_KEY` and run
+`EXPENSE_EVAL_LIVE=1 node --test evals/expense.test.js`.
+The model is live in this mode. The finance, HR, and You.com records remain
+fixed fixtures so the expected decisions are repeatable.
+
 Manual JSON review submissions use `POST /api/expense-reviews`. The multipart reimbursement API stays at `/api/expenses`. Review decisions are saved in Baskin and do not initiate payments or write back to Ramp.
