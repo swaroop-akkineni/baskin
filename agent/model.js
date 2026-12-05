@@ -23,5 +23,10 @@ export function makeAgentModel({ name, apiKey, baseURL, modelId }) {
 
   return createOpenAICompatible({
     name, apiKey, baseURL, supportsStructuredOutputs: true,
+    ...(baseURL === OPENAI_API_BASE_URL && /^gpt-6-luna(?:$|-)/.test(modelId) && {
+      transformRequestBody({ max_tokens, ...body }) {
+        return { ...body, reasoning_effort: 'none', max_completion_tokens: max_tokens };
+      },
+    }),
   }).chatModel(modelId);
 }

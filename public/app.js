@@ -5,7 +5,7 @@ let policies = [];
 let busy = false;
 let refreshToken = 0;
 let announceTimer;
-const labels = { queued: 'Checking', questions: 'Needs answers', ready: 'Ready', failed: 'Review failed', stale: 'Review outdated' };
+const labels = { queued: 'Checking', questions: 'Needs answers', needs_edit: 'Needs edits', ready: 'Ready', failed: 'Review failed', stale: 'Review outdated' };
 
 function el(tag, content, className) {
   const node = document.createElement(tag);
@@ -120,11 +120,17 @@ function renderReview() {
     return;
   }
   const form = document.createElement('form');
+  const needsEdit = state === 'needs_edit';
+  if (needsEdit) content.append(el('p', 'Some issues remain after your answers. Edit the policy text and save it again.', 'muted'));
   const inputs = findings.map((finding, index) => {
     const block = el('div', '', 'finding');
     block.append(el('h3', finding.question), el('p', finding.example, 'example'),
       el('blockquote', 'Draft: “' + finding.draftQuote + '”'));
     if (finding.related) block.append(el('blockquote', 'Published: “' + finding.related.quote + '”'));
+    if (needsEdit) {
+      content.append(block);
+      return null;
+    }
     const input = document.createElement('textarea');
     input.id = 'answer-' + index;
     input.required = true;
@@ -136,6 +142,7 @@ function renderReview() {
     form.append(block);
     return input;
   });
+  if (needsEdit) return;
   const submit = el('button', 'Save answers & revalidate', 'primary');
   submit.id = 'answer-submit';
   submit.disabled = dirty();

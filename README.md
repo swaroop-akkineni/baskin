@@ -71,6 +71,9 @@ Local mode uses a sample-rule validator.
 3. Answer the conflict question with “Only food qualifies, excluding alcohol.” Publish after the new review clears.
 4. Edit the published policy and check **Published revision** to see the version that remains active. Use **Revision history** to read earlier drafts and clarifications.
 
+Each policy draft gets one round of clarification questions. If the answers
+leave issues open, edit the policy text and save a new draft.
+
 ## Reimbursements
 
 Submitters land on [the reimbursement form](http://127.0.0.1:3000/expenses)

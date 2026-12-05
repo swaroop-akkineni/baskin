@@ -252,7 +252,7 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   await request(archivedPath + '/delete', { cookie: reviewer, method: 'POST', body: archivedRevision });
   await request(archivedPath, { cookie: reviewer, status: 404 });
 
-  await t.test('reviewers can answer the first four questions from an older oversized review', async () => {
+  await t.test('reviewers can answer only one round of up to four questions per draft', async () => {
     const policyText = { title: 'Fitness', text: 'Fitness expenses are reimbursable.' };
     const draftPolicy = await (await request('/api/policies', {
       cookie: reviewer, method: 'POST', status: 201, body: policyText,
@@ -275,6 +275,24 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
     assert.deepEqual(answered.draft.answers, findings.slice(0, 4).map(({ question }, index) => ({
       question, answer: answers[index],
     })));
+    const blocked = await waitFor(path, reviewer, 'needs_edit');
+    await request(path + '/answer', {
+      cookie: reviewer, method: 'POST', status: 409,
+      body: { ...policyText, revisionId: blocked.draftId, reviewId: blocked.reviewId, answers: ['Yes'] },
+    });
+    await request(path + '/publish', {
+      cookie: reviewer, method: 'POST', status: 409, body: { revisionId: blocked.draftId },
+    });
+    await request(path + '/revalidate', {
+      cookie: reviewer, method: 'POST', body: { revisionId: blocked.draftId },
+    });
+    await waitFor(path, reviewer, 'needs_edit');
+    await request(path, {
+      cookie: reviewer, method: 'PATCH',
+      body: { ...policyText, text: 'Gym membership fees are reimbursable with a receipt.', revisionId: blocked.draftId },
+    });
+    const edited = await waitFor(path, reviewer, 'questions');
+    assert.deepEqual(edited.draft.answers, []);
   });
 
   const logout = await request('/api/session', { cookie: alice, method: 'DELETE' });

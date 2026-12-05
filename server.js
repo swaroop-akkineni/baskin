@@ -172,10 +172,12 @@ async function createCompany({ storage, settings }) {
 
   async function runReview(entry, snapshot) {
     let review;
+    let answered = false;
     try {
       const draft = await storage.read(revisionKey(entry.id, entry.draftId));
       const published = await publishedPolicies(snapshot, entry.id);
       if (!draft) throw new Error('Missing draft');
+      answered = !!draft.answers?.length;
       review = await reviewPolicy({ reviewId: entry.reviewId, draft, published });
     } catch (error) {
       console.error('Validation failed', entry.reviewId, error.name);
@@ -184,7 +186,7 @@ async function createCompany({ storage, settings }) {
     await serialize(async () => {
       const current = catalog.policies[entry.id];
       if (current?.reviewId !== entry.reviewId || current.archived) return;
-      const status = review.error ? 'failed' : review.findings.length ? 'questions' : 'ready';
+      const status = review.error ? 'failed' : review.findings.length ? (answered ? 'needs_edit' : 'questions') : 'ready';
       await storage.write(reviewKey(entry.id, entry.reviewId), {
         ...review, id: entry.reviewId, revisionId: entry.draftId,
         publishedVersion: entry.reviewVersion,
@@ -223,7 +225,8 @@ async function createCompany({ storage, settings }) {
       entry.reviewId && entry.status !== 'queued' ? storage.read(reviewKey(entry.id, entry.reviewId)) : null,
     ]);
     const stale = !!review && review.publishedVersion !== snapshot.publishedVersion && entry.draftId !== entry.publishedId;
-    return { ...entry, draft, published, review: capReviewQuestions(review), stale };
+    const status = entry.status === 'questions' && draft?.answers?.length ? 'needs_edit' : entry.status;
+    return { ...entry, status, draft, published, review: capReviewQuestions(review), stale };
   }
 
   async function mutate(entry, method, action, data, reviewer) {
@@ -269,16 +272,16 @@ async function createCompany({ storage, settings }) {
     const text = field(data.text, 'Policy text', 10_000);
     let answers = previous?.text === text ? previous.answers : [];
     if (action === 'answer') {
+      if (previous.answers.length) fail(409, 'This draft already used its clarification round. Edit the policy text and save a new draft.');
       const review = capReviewQuestions(await storage.read(reviewKey(entry.id, entry.reviewId)));
       if (entry.status !== 'questions' || data.reviewId !== entry.reviewId ||
           !Array.isArray(data.answers) || data.answers.length !== review?.findings.length) {
         fail(409, 'Reload and answer the questions from the current review.');
       }
       if (previous.title !== title || previous.text !== text) fail(409, 'Save policy edits before answering.');
-      answers = [...previous.answers, ...review.findings.map(({ question }, index) => ({
+      answers = review.findings.map(({ question }, index) => ({
         question, answer: field(data.answers[index], 'Answer', 1500),
-      }))];
-      if (answers.length > 30) fail(400, 'Fold earlier answers into the policy text before continuing.');
+      }));
     }
     const policyId = entry?.id || randomUUID();
     const revision = {

@@ -28,3 +28,7 @@ excerpt. If a published policy is involved, include its revision ID and a
 verbatim excerpt from its text or answers. Ask when the rule format cannot
 capture the draft's meaning. Return an empty findings array only when the draft
 can be published as written.
+
+When the draft already contains clarification answers, apply them to your review.
+Use findings only to identify unresolved issues that require editing the policy
+text. Return no findings when the answers fully resolve the original issues.
