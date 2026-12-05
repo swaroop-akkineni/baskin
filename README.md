@@ -11,6 +11,10 @@ With Node.js 22 or later, run `npm start` and open http://127.0.0.1:3000. Local 
 3. Answer the conflict question with “Only food qualifies, excluding alcohol.” Publish after the new review clears.
 4. Edit the published policy and check **Published revision** to see the version that remains active. Use **Revision history** to read earlier drafts and clarifications.
 
+## Reimbursements
+
+Select **Reimbursements** in the app header or visit `/reimbursements/`. Use the included receipt or upload an image, enter a USD amount, and choose a category. The demo keeps submission history in the current browser. See [reimbursement startup and demo notes](reimbusement-mock-server/frontend/README.md) for the original preview port.
+
 ## Run with Archil
 
 Use Node.js 24 LTS and install the pinned Archil SDK with `npm ci`. Create or select an Archil-managed disk in a region that supports Persistent Sandboxes. Copy `.env.example` to `.env` and set `ARCHIL_API_KEY`, `ARCHIL_REGION`, `ARCHIL_DISK_ID`, and `MODEL_API_KEY`. The validator uses an OpenAI-compatible Chat Completions endpoint. Set `MODEL_BASE_URL` and `MODEL_ID` to use another compatible endpoint or model. The sandbox needs outbound access to that endpoint.
