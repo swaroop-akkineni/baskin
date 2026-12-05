@@ -11,14 +11,14 @@ A signed-in submitter can open Expenses on the local preview and see the empty h
 - [x] (2026-12-05) Reproduced the exception with the live preview's stored ledger and pulled current `origin/main`.
 - [x] (2026-12-05) Added a regression test that reproduces the exception with synthetic expense records.
 - [x] (2026-12-05) Wired the version 2 reader into startup and verified that the regression passes.
-- [ ] Run the full test suite against the publishable tree.
-- [ ] Publish the fix on main, build the preview, archive its existing ledger, and verify the signed-in page and API.
+- [x] (2026-12-05) Ran the full suite on the integrated release. It passed 68 tests and skipped the optional live Archil test.
+- [x] (2026-12-05) Published the fix on main, built the preview, archived its two existing expenses, and verified the signed-in page and API.
 
 ## Surprises & Discoveries
 
 The preview's state file contains `{ version: 2, entries: ... }`. The running service treated `version` and `entries` as records, leading to `TypeError: Cannot read properties of undefined (reading 'kind')` during ownership filtering. The Compose health check still returned HTTP 200.
 
-There are parallel working-tree edits from other work. Stage only the ledger changes and build the preview from a Git export of the published tree. Include `expense-ledger.js` in the Dockerfile's explicit file list so the running service can import it.
+Parallel working-tree edits and a moving remote made a clean checkout of main necessary for the release merge. The preview build used a Git export of the published tree. The Dockerfile explicitly copies `expense-ledger.js` into the image.
 
 ## Decision Log
 
@@ -26,7 +26,7 @@ On 2026-12-05, Codex chose to reuse the version 2 reader's detail and hash check
 
 ## Outcomes & Retrospective
 
-The targeted test passes with the compatibility reader. Full suite and live verification are pending.
+GitHub main contains the compatibility fix in `2d09fe3`, integrated by `d00cedb`. After rebuilding the existing preview project, the signed-in page and expense history API both returned HTTP 200, and history contained zero expenses. The running reader also loaded both archived records in a read-only check.
 
 ## Context and Orientation
 
@@ -48,7 +48,7 @@ Run these commands from the Baskin repository root. Expect the compatibility tes
     PORT=4173 docker compose -p baskin-frontend-preview build app
     PORT=4173 docker compose -p baskin-frontend-preview stop app
 
-With an ephemeral Compose app container, rename the live expenses directory to a timestamped sibling under `/app/.data/orgs/demo`. Record the resulting archive path. Then run `PORT=4173 docker compose -p baskin-frontend-preview up -d --wait app`.
+With an ephemeral Compose app container, rename the live expenses directory to a timestamped sibling under `/app/.data/orgs/demo`. Record the resulting archive path. Then run `PORT=4173 docker compose -p baskin-frontend-preview up -d --no-build --wait app`.
 
 ## Validation and Acceptance
 
@@ -60,10 +60,10 @@ Use a unique archive directory and verify the source before renaming it. Keep th
 
 ## Artifacts and Notes
 
-The pre-fix regression fails in `ownerOf` while filtering the expense list. The real ledger contained two saved records at diagnosis.
+The pre-fix regression failed in `ownerOf` while filtering the expense list. Both saved records and any accompanying files are in `/app/.data/orgs/demo/expenses.backup-2026-12-05T19-40-23-061Z-a1442ccb`, within the existing `baskin-frontend-preview_policy_data` volume.
 
 ## Interfaces and Dependencies
 
 The ledger reader uses the existing `storage.read` API and already-scoped paths. The app and MongoDB continue to run in the existing Docker Compose project.
 
-The plan incorporates the passing regression and the decision to isolate the build from parallel working-tree edits.
+This revision records the passing regression, the isolated release merge, the backup path, and the successful live checks.
