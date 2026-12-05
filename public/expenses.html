@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Baskin · Expenses</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/expenses.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true">B</span>Baskin</a>
+    <nav aria-label="Workspace"><a href="/">Policies</a><a href="/expenses" aria-current="page">Expenses</a></nav>
+    <span id="mode" class="mode"></span>
+  </header>
+  <main>
+    <div class="page-heading"><h1>Expenses</h1><button id="new-expense" class="primary" type="button">＋ New expense</button></div>
+    <p id="notice" role="status" hidden></p>
+    <div class="workspace">
+      <aside class="panel library" aria-labelledby="inbox-heading">
+        <h2 id="inbox-heading">Expense inbox</h2>
+        <div id="expense-list"></div>
+      </aside>
+      <div class="content">
+        <section id="intake" class="panel editor" aria-labelledby="submit-heading">
+          <div class="section-heading"><h2 id="submit-heading">Submit expense</h2></div>
+          <form id="expense-form">
+            <label for="merchant">Merchant</label>
+            <input id="merchant" name="merchant" maxlength="160" required>
+            <div class="expense-fields">
+              <div><label for="amount">Amount</label><input id="amount" name="amount" inputmode="decimal" placeholder="41.00" required></div>
+              <div><label for="currency">Currency</label><input id="currency" name="currency" value="USD" autocapitalize="characters" maxlength="3" pattern="[A-Za-z]{3}" required></div>
+            </div>
+            <label for="department">Department <span class="muted">(optional)</span></label>
+            <input id="department" name="department" maxlength="120">
+            <label for="employee-reference">Employee reference <span class="muted">(optional)</span></label>
+            <input id="employee-reference" name="employeeReference" maxlength="160">
+            <label for="memo">Business purpose</label>
+            <textarea id="memo" name="memo" maxlength="2000" rows="2"></textarea>
+            <label for="receipt" class="stacked-label">Receipt details <span class="muted">(optional)</span></label>
+            <textarea id="receipt" name="receiptText" maxlength="8000" rows="4" placeholder="Paste itemized charges or receipt text."></textarea>
+            <div class="editor-actions"><button id="submit" class="primary" type="submit">Submit for review</button></div>
+          </form>
+        </section>
+        <section id="detail" class="panel review" aria-label="Expense review" hidden></section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

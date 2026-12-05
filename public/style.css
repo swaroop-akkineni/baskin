@@ -72,3 +72,16 @@ blockquote { border-left: 2px solid #c9d6bc; color: var(--muted); margin: 9px 0;
   .workspace { grid-template-columns: 1fr; }
   .page-heading { align-items: start; }
 }
+.top nav { display: flex; gap: 5px; }
+.top nav a { padding: 8px 10px; border-radius: 7px; color: var(--muted); font-size: 14px; text-decoration: none; }
+.top nav a:hover, .top nav a[aria-current="page"] { background: #eef2e7; color: var(--ink); }
+.expense-fields, .expense-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.expense-summary { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 13px 0; margin: 14px 0; }
+.expense-summary strong { display: block; margin-top: 4px; }
+.expense-reason { line-height: 1.5; }
+.expense-line, .stacked-label { margin-top: 14px; }
+.expense-section { margin-top: 20px; }
+.expense-section a { color: var(--accent); }
+.tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+.pill[data-state="needs_review"], .pill[data-state="declined"] { color: #784611; background: #f9eedb; }
+@media (max-width: 420px) { .top .mode { display: none; } }

@@ -1,7 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-import { getAgentConfig } from './agent/config.js';
 import { exactConflict } from './agent/conflicts.js';
+import { makeSandboxWorker } from './sandbox.js';
 
 const usable = (value) => typeof value === 'string' && value.trim().length > 0;
 const excerpts = (revision) => [revision.text, ...revision.answers.map(({ answer }) => answer)];
@@ -84,57 +82,10 @@ function demoReview({ draft, published }) {
 
 export async function makeReviewer(mode) {
   if (mode === 'local') return async (input) => validateReview(demoReview(input), input);
-  const key = process.env.MODEL_API_KEY || process.env.OPENAI_API_KEY;
-  if (!key) throw new Error('Set MODEL_API_KEY for Archil validation.');
-  const config = getAgentConfig();
-  const modelEnv = {
-    MODEL_API_KEY: key,
-    MODEL_BASE_URL: config.baseURL,
-    MODEL_ID: config.modelId,
-    POLICY_AGENT_MAX_STEPS: String(config.maxSteps),
-  };
-  const [{ createSandbox }, { build }, instructions] = await Promise.all([
-    import('disk'),
-    import('esbuild'),
-    readFile(new URL('./agent/instructions.md', import.meta.url)),
-  ]);
-  const bundle = await build({
-    entryPoints: [fileURLToPath(new URL('./validator.js', import.meta.url))],
-    bundle: true,
-    platform: 'node',
-    target: 'node22',
-    format: 'cjs',
-    write: false,
+  const run = await makeSandboxWorker({
+    kind: 'policy',
+    entry: new URL('./validator.js', import.meta.url),
+    instructionsPath: new URL('./agent/instructions.md', import.meta.url),
   });
-  const script = bundle.outputFiles[0].contents;
-  return async (input) => {
-    const sandbox = await createSandbox({
-      name: 'baskin-review-' + input.reviewId,
-      baseImage: 'node:22-bookworm-slim',
-      memSizeMiB: 1024,
-      maxTtlSeconds: 600,
-      onTimeout: 'delete',
-    });
-    try {
-      const setup = await sandbox.exec('mkdir -p /workspace', { timeoutSeconds: 15 });
-      if (setup.exitCode !== 0) throw new Error('Could not prepare the Archil workspace');
-      await Promise.all([
-        sandbox.files.uploadFile(script, '/workspace/validator.cjs', { mode: 0o400 }),
-        sandbox.files.uploadFile(Buffer.from(JSON.stringify(input)), '/workspace/input.json', { mode: 0o400 }),
-        sandbox.files.uploadFile(instructions, '/workspace/instructions.md', { mode: 0o400 }),
-      ]);
-      const result = await sandbox.exec(
-        'umask 077 && node validator.cjs input.json result.json instructions.md',
-        { cwd: '/workspace', env: modelEnv, timeoutSeconds: Math.ceil(config.timeoutMs / 1000) + 15 },
-      );
-      if (result.exitCode !== 0) throw new Error('Archil worker failed');
-      return validateReview(JSON.parse(result.stdout), input);
-    } finally {
-      try {
-        await sandbox.delete();
-      } catch {
-        await sandbox.stop().catch(() => console.error('Could not stop sandbox', sandbox.id));
-      }
-    }
-  };
+  return async (input) => validateReview(await run(input), input);
 }

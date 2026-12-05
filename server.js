@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { makeReviewer } from './review.js';
 import { makeStorage } from './storage.js';
+import { makeExpenses } from './expenses.js';
+import { makeRampClient, rampEvent } from './ramp.js';
 
 const storage = await makeStorage();
 const reviewPolicy = await makeReviewer(storage.mode);
@@ -16,6 +18,11 @@ let catalog = await storage.read(catalogKey) || { publishedVersion: 0, policies:
 let writes = Promise.resolve();
 let reviewQueue = Promise.resolve();
 const activeJobs = new Set();
+const rampSecret = process.env.RAMP_WEBHOOK_SECRET;
+const challengeKey = 'orgs/' + org + '/integrations/ramp-verification.json';
+const digest = (value) => createHash('sha256').update(value).digest();
+const adminHash = process.env.ADMIN_PASSWORD ?
+  digest('Basic ' + Buffer.from('admin:' + process.env.ADMIN_PASSWORD).toString('base64')) : null;
 
 function serialize(task) {
   const result = writes.then(task);
@@ -56,14 +63,7 @@ async function runReview(entry, snapshot) {
   let review;
   try {
     const draft = await storage.read(revisionKey(entry.id, entry.draftId));
-    const published = await Promise.all(Object.values(snapshot.policies)
-      .filter((item) => item.id !== entry.id && !item.archived && item.publishedId)
-      .map(async (item) => {
-        const revision = await storage.read(revisionKey(item.id, item.publishedId));
-        const publishedReview = await storage.read(reviewKey(item.id, item.publishedReviewId));
-        if (!revision || !publishedReview?.rules) throw new Error('Missing published policy data');
-        return { ...revision, rules: publishedReview.rules };
-      }));
+    const published = await publishedPolicies(snapshot, entry.id);
     if (!draft) throw new Error('Missing draft');
     review = await reviewPolicy({ reviewId: entry.reviewId, draft, published });
   } catch (error) {
@@ -82,11 +82,31 @@ async function runReview(entry, snapshot) {
   });
 }
 
+function publishedPolicies(snapshot, excludeId) {
+  return Promise.all(Object.values(snapshot.policies)
+    .filter((item) => item.id !== excludeId && !item.archived && item.publishedId)
+    .map(async (item) => {
+      const revision = await storage.read(revisionKey(item.id, item.publishedId));
+      const publishedReview = await storage.read(reviewKey(item.id, item.publishedReviewId));
+      if (!revision || !publishedReview?.rules) throw new Error('Missing published policy data');
+      return { ...revision, rules: publishedReview.rules };
+    }));
+}
+
+const expenses = await makeExpenses({
+  storage, org, serialize, ramp: makeRampClient(),
+  getPolicyVersion: () => catalog.publishedVersion,
+  async getPolicies() {
+    const snapshot = catalog;
+    return { version: snapshot.publishedVersion, published: await publishedPolicies(snapshot) };
+  },
+});
+
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-async function readBody(req) {
+async function readRaw(req) {
   if (!req.headers['content-type']?.startsWith('application/json')) {
     fail(415, 'Expected JSON.');
   }
@@ -97,9 +117,14 @@ async function readBody(req) {
     if (size > 64_000) fail(413, 'Request is too large.');
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readBody(req) {
+  const raw = await readRaw(req);
   let data;
   try {
-    data = JSON.parse(Buffer.concat(chunks));
+    data = JSON.parse(raw);
   } catch {
     fail(400, 'Invalid JSON.');
   }
@@ -193,7 +218,8 @@ function json(res, data, status = 200) {
 
 const assets = new Map(await Promise.all([
   ['/', 'index.html', 'text/html'], ['/app.js', 'app.js', 'text/javascript'],
-  ['/style.css', 'style.css', 'text/css'],
+  ['/style.css', 'style.css', 'text/css'], ['/expenses', 'expenses.html', 'text/html'],
+  ['/expenses.js', 'expenses.js', 'text/javascript'],
 ].map(async ([route, file, type]) => [route, { type, body: await readFile(new URL('./public/' + file, import.meta.url)) }])));
 
 const server = createServer(async (req, res) => {
@@ -202,6 +228,21 @@ const server = createServer(async (req, res) => {
   res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'");
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
+    if (req.method === 'POST' && path === '/webhooks/ramp') {
+      if (!rampSecret) fail(503, 'Ramp webhook intake is not configured.');
+      const event = rampEvent(await readRaw(req), req.headers['x-ramp-signature'], rampSecret, process.env.RAMP_BUSINESS_ID);
+      if (!event) return json(res, { ignored: true });
+      if (event.challenge) {
+        await storage.write(challengeKey, { challenge: event.challenge, receivedAt: new Date().toISOString() });
+        return json(res, { received: true });
+      }
+      const result = await expenses.submitRamp(event);
+      return json(res, { id: result.expense.id, duplicate: result.duplicate }, 202);
+    }
+    if (adminHash && !timingSafeEqual(digest(req.headers.authorization || ''), adminHash)) {
+      res.setHeader('WWW-Authenticate', 'Basic realm="Baskin"');
+      fail(401, 'Admin sign-in required.');
+    }
     if (req.method === 'GET' && path === '/favicon.ico') {
       res.writeHead(204);
       return res.end();
@@ -210,6 +251,34 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && asset) {
       res.writeHead(200, { 'Content-Type': asset.type + '; charset=utf-8' });
       return res.end(asset.body);
+    }
+    if (path === '/api/integrations/ramp/verification' && req.method === 'GET') {
+      if (!adminHash) fail(404, 'Not found.');
+      const challenge = await storage.read(challengeKey);
+      if (!challenge) fail(404, 'No signed verification challenge has arrived.');
+      return json(res, challenge);
+    }
+    if (path === '/api/expense-context' && req.method === 'PUT') {
+      const data = await readBody(req);
+      return json(res, await expenses.saveCompany(data.records));
+    }
+    if (path === '/api/expenses') {
+      if (req.method === 'GET') return json(res, { mode: storage.mode, expenses: expenses.list() });
+      if (req.method === 'POST') {
+        const result = await expenses.submitManual(await readBody(req), req.headers['idempotency-key']);
+        return json(res, result, 202);
+      }
+    }
+    const expenseRoute = path.match(/^\/api\/expenses\/([a-f0-9]{32})(?:\/(decision|retry))?$/);
+    if (expenseRoute) {
+      const [, id, action] = expenseRoute;
+      if (!action && req.method === 'GET') {
+        const expense = expenses.get(id);
+        if (!expense) fail(404, 'Expense not found.');
+        return json(res, expense);
+      }
+      if (action === 'decision' && req.method === 'POST') return json(res, await expenses.decide(id, await readBody(req)));
+      if (action === 'retry' && req.method === 'POST') return json(res, await expenses.retry(id), 202);
     }
     const base = '/api/policies';
     if (req.method === 'GET' && path === base) {

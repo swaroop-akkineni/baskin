@@ -1,0 +1,261 @@
+const $ = (id) => document.getElementById(id);
+const base = '/api/expenses';
+let entries = [];
+let selectedId = null;
+let submitKey;
+let busy = false;
+const labels = { queued: 'Reviewing', needs_review: 'Needs review', approved: 'Approved', declined: 'Declined' };
+
+function el(tag, text = '', className) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function notice(message = '') {
+  $('notice').textContent = message;
+  $('notice').hidden = !message;
+}
+
+async function request(path, method = 'GET', body, key) {
+  const response = await fetch(base + path, {
+    method,
+    ...(body && { body: JSON.stringify(body), headers: {
+      'Content-Type': 'application/json', ...(key && { 'Idempotency-Key': key }),
+    } }),
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.message);
+  return payload;
+}
+
+const format = (currency) => new Intl.NumberFormat(undefined, { style: 'currency', currency });
+const precision = (currency) => format(currency).resolvedOptions().maximumFractionDigits;
+const money = (amount, currency) => typeof amount === 'number' && currency ?
+  format(currency).format(amount / (10 ** precision(currency))) : 'Unavailable';
+
+function minorUnits(amount, currency) {
+  const match = amount.match(/^(\d+)(?:\.(\d+))?$/);
+  const places = precision(currency);
+  if (!match || (match[2]?.length || 0) > places) throw new Error('Enter a valid amount for ' + currency + '.');
+  return Number(match[1] + (match[2] || '').padEnd(places, '0'));
+}
+
+function status(entry) {
+  if (entry.status === 'approved' && entry.approvedMinor < entry.expense.amountMinor) return 'Partially approved';
+  return labels[entry.status];
+}
+
+function badge(entry) {
+  const label = el('span', status(entry), 'pill');
+  label.dataset.state = entry.status;
+  return label;
+}
+
+function list() {
+  const inbox = $('expense-list');
+  inbox.replaceChildren();
+  if (!entries.length) inbox.append(el('p', 'No expenses yet.', 'muted'));
+  for (const entry of entries) {
+    const row = el('button', '', 'policy-row');
+    row.type = 'button';
+    row.setAttribute('aria-current', String(entry.id === selectedId));
+    row.append(el('span', entry.expense?.merchant || 'Ramp expense', 'policy-title'), badge(entry));
+    row.addEventListener('click', () => {
+      selectedId = entry.id;
+      notice();
+      list();
+      detail(entry);
+    });
+    inbox.append(row);
+  }
+}
+
+function section(container, label) {
+  const group = el('div', '', 'expense-section');
+  group.append(el('h3', label));
+  container.append(group);
+  return group;
+}
+
+function detail(entry) {
+  const panel = $('detail');
+  $('intake').hidden = !!entry;
+  panel.hidden = !entry;
+  panel.replaceChildren();
+  if (!entry) return;
+  const heading = el('div', '', 'section-heading');
+  heading.append(el('h2', entry.expense?.merchant || 'Ramp expense'), badge(entry));
+  panel.append(heading);
+  const summary = el('div', '', 'expense-summary');
+  const submitted = el('div', 'Submitted', 'muted');
+  submitted.append(el('strong', money(entry.expense?.amountMinor, entry.expense?.currency)));
+  const approved = el('div', 'Approved', 'muted');
+  approved.append(el('strong', entry.status === 'approved' ? money(entry.approvedMinor, entry.expense.currency) : '—'));
+  summary.append(submitted, approved);
+  panel.append(summary, el('p', entry.source.kind === 'ramp' ? 'Source: Ramp' : 'Source: Manual submission', 'muted'));
+  for (const value of [entry.expense?.department, entry.expense?.memo]) {
+    if (value) panel.append(el('p', value, 'pre'));
+  }
+  if (entry.expense?.receiptText) {
+    const receipt = el('details');
+    receipt.append(el('summary', 'Receipt details'), el('p', entry.expense.receiptText, 'pre'));
+    panel.append(receipt);
+  }
+  const report = entry.report;
+  if (entry.status === 'queued') {
+    panel.append(el('p', 'Checking published policies and available evidence…', 'expense-line muted'));
+    return;
+  }
+  if (report) {
+    const review = section(panel, report.category || 'Review findings');
+    if (report.tags?.length) {
+      const tags = el('div', '', 'tags');
+      for (const tag of report.tags) tags.append(el('span', tag, 'pill'));
+      review.append(tags);
+    }
+    review.append(el('p', report.reason, 'expense-line expense-reason'));
+    for (const policy of report.policies || []) {
+      review.append(el('blockquote', policy.title + ': “' + policy.quote + '”'));
+    }
+    for (const citation of report.citations || []) {
+      const quote = el('blockquote', '“' + citation.quote + '” ');
+      if (citation.url && /^https?:\/\//.test(citation.url)) {
+        const link = el('a', citation.title);
+        link.href = citation.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        quote.append(link);
+      } else {
+        quote.append(document.createTextNode(citation.title));
+      }
+      review.append(quote);
+    }
+  }
+  const connected = Object.entries(entry.contextStatus || {}).filter(([, state]) => state !== 'not_configured');
+  if (connected.length) {
+    const context = section(panel, 'Connected systems');
+    const states = {
+      available: 'Records found', no_match: 'No matching records',
+      missing_reference: 'Employee reference missing', unavailable: 'Lookup failed',
+    };
+    for (const [system, state] of connected) {
+      context.append(el('p', (system === 'hr' ? 'HR' : 'Finance') + ' · ' + states[state], 'pre'));
+    }
+  }
+  if (entry.budgetBucket) {
+    const budget = section(panel, 'Budget');
+    budget.append(el('p', 'Remaining after this decision: ' +
+      money(entry.budgetRemainingMinor, entry.expense.currency), 'pre'));
+    if (entry.status === 'declined') budget.append(el('p', 'No budget was available.', 'muted'));
+  }
+  if (entry.resolution) {
+    section(panel, 'Human decision').append(el('p', entry.resolution.note, 'pre'));
+  }
+  if (entry.status === 'needs_review') renderResolution(panel, entry);
+}
+
+function renderResolution(panel, entry) {
+  const group = section(panel, 'Human review');
+  const form = el('form', '', 'expense-line');
+  const label = el('label', 'Decision note');
+  label.htmlFor = 'decision-note';
+  const note = el('textarea');
+  note.id = 'decision-note';
+  note.rows = 2;
+  note.required = true;
+  note.maxLength = 1500;
+  const actions = el('div', '', 'editor-actions');
+  for (const [value, text] of [['approve', 'Approve within budget'], ['decline', 'Decline']]) {
+    const button = el('button', text, value === 'approve' ? 'primary' : 'quiet');
+    button.type = 'submit';
+    button.value = value;
+    if (value === 'approve' && (!(entry.expense?.amountMinor > 0) || entry.expense.nonExpense)) button.disabled = true;
+    actions.append(button);
+  }
+  const retry = el('button', 'Retry agent review', 'quiet');
+  retry.type = 'button';
+  retry.addEventListener('click', () => mutate(entry, 'retry', {}));
+  actions.append(retry);
+  form.append(label, note, actions);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (event.submitter) mutate(entry, 'decision', { decision: event.submitter.value, note: note.value });
+  });
+  group.append(form);
+}
+
+async function mutate(entry, action, data) {
+  if (busy) return;
+  busy = true;
+  try {
+    const next = await request('/' + entry.id + '/' + action, 'POST', data);
+    entries = entries.map((item) => item.id === next.id ? next : item);
+    list();
+    if (selectedId === next.id) detail(next);
+    notice(action === 'retry' ? 'Review queued.' : 'Decision saved.');
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    busy = false;
+  }
+}
+
+$('new-expense').addEventListener('click', () => {
+  selectedId = null;
+  notice();
+  list();
+  detail(null);
+  $('merchant').focus();
+});
+$('expense-form').addEventListener('input', () => { if (!busy) submitKey = undefined; });
+$('expense-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (busy) return;
+  busy = true;
+  const form = event.currentTarget;
+  const data = Object.fromEntries(new FormData(form));
+  $('submit').disabled = true;
+  try {
+    data.currency = data.currency.toUpperCase();
+    data.amountMinor = minorUnits(data.amount.trim(), data.currency);
+    delete data.amount;
+    submitKey ??= crypto.randomUUID();
+    const { expense } = await request('', 'POST', data, submitKey);
+    form.reset();
+    submitKey = undefined;
+    entries = [expense, ...entries.filter((item) => item.id !== expense.id)];
+    selectedId = expense.id;
+    list();
+    detail(expense);
+    notice('Expense submitted.');
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    $('submit').disabled = false;
+    busy = false;
+  }
+});
+
+async function refresh() {
+  if (!busy) {
+    try {
+      const next = await request('');
+      if (!busy) {
+        const before = entries.find(({ id }) => id === selectedId);
+        const after = next.expenses.find(({ id }) => id === selectedId);
+        if (JSON.stringify(entries) !== JSON.stringify(next.expenses)) {
+          entries = next.expenses;
+          list();
+          if (JSON.stringify(before) !== JSON.stringify(after)) detail(after);
+        } else if (!$('expense-list').children.length) list();
+        $('mode').textContent = next.mode === 'local' ? 'Local demo' : 'Archil workspace';
+      }
+    } catch (error) {
+      notice(error.message);
+    }
+  }
+  setTimeout(refresh, 2000);
+}
+void refresh();

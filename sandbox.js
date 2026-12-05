@@ -1,0 +1,55 @@
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { getAgentConfig } from './agent/config.js';
+
+export async function makeSandboxWorker({ kind, entry, instructionsPath, extraEnv = {} }) {
+  const key = process.env.MODEL_API_KEY || process.env.OPENAI_API_KEY;
+  if (!key) throw new Error('Set MODEL_API_KEY for Archil validation.');
+  const config = getAgentConfig();
+  const env = {
+    MODEL_API_KEY: key,
+    MODEL_BASE_URL: config.baseURL,
+    MODEL_ID: config.modelId,
+    POLICY_AGENT_MAX_STEPS: String(config.maxSteps),
+    ...extraEnv,
+  };
+  const [{ createSandbox }, { build }, instructions] = await Promise.all([
+    import('disk'), import('esbuild'), readFile(instructionsPath),
+  ]);
+  const bundle = await build({
+    entryPoints: [fileURLToPath(entry)], bundle: true, platform: 'node',
+    target: 'node22', format: 'cjs', write: false,
+  });
+  const script = bundle.outputFiles[0].contents;
+  return async (input, files = {}) => {
+    const sandbox = await createSandbox({
+      name: 'baskin-' + kind + '-' + input.reviewId,
+      baseImage: 'node:22-bookworm-slim', memSizeMiB: 1024,
+      maxTtlSeconds: 600, onTimeout: 'delete',
+    });
+    try {
+      const setup = await sandbox.exec('mkdir -p /workspace', { timeoutSeconds: 15 });
+      if (setup.exitCode !== 0) throw new Error('Could not prepare the Archil workspace');
+      const assets = {
+        'worker.cjs': script,
+        'input.json': Buffer.from(JSON.stringify(input)),
+        'instructions.md': instructions,
+        ...files,
+      };
+      await Promise.all(Object.entries(assets).map(([name, contents]) =>
+        sandbox.files.uploadFile(contents, '/workspace/' + name, { mode: 0o400 })));
+      const result = await sandbox.exec(
+        'umask 077 && node worker.cjs input.json result.json instructions.md',
+        { cwd: '/workspace', env, timeoutSeconds: Math.ceil(config.timeoutMs / 1000) + 15 },
+      );
+      if (result.exitCode !== 0) throw new Error('Archil ' + kind + ' worker failed');
+      return JSON.parse(result.stdout);
+    } finally {
+      try {
+        await sandbox.delete();
+      } catch {
+        await sandbox.stop().catch(() => console.error('Could not stop sandbox', sandbox.id));
+      }
+    }
+  };
+}
