@@ -1,11 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { MongoClient } from 'mongodb';
+import { makeExpenseRoutes } from './expenses.js';
 import { makeReviewer } from './review.js';
 import { makeStorage } from './storage.js';
 
 const storage = await makeStorage();
 const reviewPolicy = await makeReviewer(storage.mode);
+const mongo = new MongoClient(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017', {
+  serverSelectionTimeoutMS: 3000,
+  connectTimeoutMS: 3000,
+  socketTimeoutMS: 10000,
+  writeConcern: { w: 'majority' },
+});
+const expenseDb = mongo.db(process.env.MONGODB_DATABASE || 'reimbursement_mock');
+const handleExpense = makeExpenseRoutes(expenseDb.collection('expenses'), () => expenseDb.command({ ping: 1 }));
 const org = process.env.POLICY_ORG || 'demo';
 if (!/^[a-z0-9_-]+$/i.test(org)) throw new Error('Invalid POLICY_ORG');
 const root = 'orgs/' + org + '/policies/';
@@ -211,6 +221,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': asset.type + '; charset=utf-8' });
       return res.end(asset.body);
     }
+    if (await handleExpense(req, res, path)) return;
     const base = '/api/policies';
     if (req.method === 'GET' && path === base) {
       return json(res, { mode: storage.mode, policies: Object.values(catalog.policies) });
