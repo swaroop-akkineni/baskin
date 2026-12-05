@@ -1,0 +1,8 @@
+.git
+.agent
+node_modules
+.data
+.env
+.env.*
+.playwright-mcp
+reimbusement-mock-server
