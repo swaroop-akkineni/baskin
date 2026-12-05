@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { makeReviewer } from './review.js';
+import { capReviewQuestions, makeReviewer } from './review.js';
 import { loadCompanies } from './companies.js';
 import { MongoClient } from 'mongodb';
 import { makeExpenseRoutes, readForm, readReceipt } from './expenses.js';
@@ -223,7 +223,7 @@ async function createCompany({ storage, settings }) {
       entry.reviewId && entry.status !== 'queued' ? storage.read(reviewKey(entry.id, entry.reviewId)) : null,
     ]);
     const stale = !!review && review.publishedVersion !== snapshot.publishedVersion && entry.draftId !== entry.publishedId;
-    return { ...entry, draft, published, review, stale };
+    return { ...entry, draft, published, review: capReviewQuestions(review), stale };
   }
 
   async function mutate(entry, method, action, data, reviewer) {
@@ -269,7 +269,7 @@ async function createCompany({ storage, settings }) {
     const text = field(data.text, 'Policy text', 10_000);
     let answers = previous?.text === text ? previous.answers : [];
     if (action === 'answer') {
-      const review = await storage.read(reviewKey(entry.id, entry.reviewId));
+      const review = capReviewQuestions(await storage.read(reviewKey(entry.id, entry.reviewId)));
       if (entry.status !== 'questions' || data.reviewId !== entry.reviewId ||
           !Array.isArray(data.answers) || data.answers.length !== review?.findings.length) {
         fail(409, 'Reload and answer the questions from the current review.');

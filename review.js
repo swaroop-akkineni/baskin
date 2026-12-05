@@ -1,10 +1,18 @@
 import { exactConflict } from './agent/conflicts.js';
 import { makeSandboxWorker } from './sandbox.js';
 
+const MAX_POLICY_QUESTIONS = 4;
 const usable = (value) => typeof value === 'string' && value.trim().length > 0;
 const excerpts = (revision) => [revision.text, ...revision.answers.map(({ answer }) => answer)];
 const cited = (revision, quote) => usable(quote) && excerpts(revision).some((text) => text.includes(quote));
 const invalid = (message) => Object.assign(new Error(message), { name: 'InvalidPolicyReview' });
+
+export function capReviewQuestions(review) {
+  if (review?.findings?.length > MAX_POLICY_QUESTIONS) {
+    return { ...review, findings: review.findings.slice(0, MAX_POLICY_QUESTIONS) };
+  }
+  return review;
+}
 
 function validateReview(review, { draft, published }) {
   if (!Array.isArray(review?.rules) || !Array.isArray(review.findings) ||
@@ -41,7 +49,7 @@ function validateReview(review, { draft, published }) {
       }
     }
   }
-  return review;
+  return capReviewQuestions(review);
 }
 
 function demoDinnerCap(text) {

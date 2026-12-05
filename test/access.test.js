@@ -252,6 +252,31 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   await request(archivedPath + '/delete', { cookie: reviewer, method: 'POST', body: archivedRevision });
   await request(archivedPath, { cookie: reviewer, status: 404 });
 
+  await t.test('reviewers can answer the first four questions from an older oversized review', async () => {
+    const policyText = { title: 'Fitness', text: 'Fitness expenses are reimbursable.' };
+    const draftPolicy = await (await request('/api/policies', {
+      cookie: reviewer, method: 'POST', status: 201, body: policyText,
+    })).json();
+    const path = '/api/policies/' + draftPolicy.id;
+    const { review } = await waitFor(path, reviewer, 'questions');
+    const reviewFile = join(data, 'orgs', 'demo', 'policies', draftPolicy.id, 'reviews', review.id + '.json');
+    const findings = Array.from({ length: 6 }, (_, index) => ({
+      ...review.findings[0], question: `Does fitness expense ${index + 1} qualify?`,
+    }));
+    await writeFile(reviewFile, JSON.stringify({ ...review, findings }));
+
+    const current = await (await request(path, { cookie: reviewer })).json();
+    assert.deepEqual(current.review.findings, findings.slice(0, 4));
+    const answers = ['Yes', 'No', 'Yes', 'No'];
+    const answered = await (await request(path + '/answer', {
+      cookie: reviewer, method: 'POST',
+      body: { ...policyText, revisionId: current.draftId, reviewId: current.reviewId, answers },
+    })).json();
+    assert.deepEqual(answered.draft.answers, findings.slice(0, 4).map(({ question }, index) => ({
+      question, answer: answers[index],
+    })));
+  });
+
   const logout = await request('/api/session', { cookie: alice, method: 'DELETE' });
   assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
   await request(inbox, { cookie: alice, status: 401 });

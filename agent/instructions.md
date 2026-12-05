@@ -21,8 +21,10 @@ cross-check draft rules with published rules. Independently consider semantic
 overlap, including broader categories and audiences, and account for explicit
 compatible carve-outs.
 
-For each unresolved issue, ask one concrete question and show an example expense
-that illustrates the issue. Include a verbatim draft excerpt. If a published
-policy is involved, include its revision ID and a verbatim excerpt from its text
-or answers. Ask when the rule format cannot capture the draft's meaning. Return
-an empty findings array only when the draft can be published as written.
+Ask at most four clarification questions, ordered by how much the unresolved
+issue could change reimbursement outcomes. Ask one concrete question per issue
+and show an example expense that illustrates it. Include a verbatim draft
+excerpt. If a published policy is involved, include its revision ID and a
+verbatim excerpt from its text or answers. Ask when the rule format cannot
+capture the draft's meaning. Return an empty findings array only when the draft
+can be published as written.
