@@ -181,6 +181,37 @@ Baskin using the configured budget limits.
 Customize expense review in [agent/expense-instructions.md](agent/expense-instructions.md)
 and [agent/expense-tools.js](agent/expense-tools.js).
 
+### Optional Cognee review lessons
+
+In Archil mode, Baskin can retrieve up to three approved lessons before it
+starts the expense review agent. It searches one configured dataset using
+known category and purchase-type labels. Baskin derives those labels locally.
+The query contains no raw receipt text, merchant, employee information, or
+payment details. The agent uses the lessons to find current evidence. If
+Cognee is unavailable, the review proceeds with its usual inputs.
+
+For a demo, create an empty Cognee Cloud dataset. Set the five `COGNEE_*`
+values in `.env.example` in your own `.env` or shell environment. Use the
+workspace API URL and tenant ID from the dashboard's API Keys page. On a
+host run, set `COGNEE_LESSONS_FILE=.data/cognee-lessons.json` and run:
+
+```sh
+mkdir -p .data
+node --env-file-if-exists=.env scripts/seed-review-lessons.js
+npm start
+```
+
+The seed command uploads three built-in synthetic lessons with `remember`,
+writes a local manifest linking their Cognee document IDs to the approved text,
+and verifies that the review agent's adapter can recall the workshop lesson.
+The demo dataset must be empty or contain only those exact synthetic lessons.
+Baskin loads the manifest on startup and presents only listed, matching lessons
+to the agent. For Docker Compose, set the manifest path to
+`/app/.data/cognee-lessons.json`, run `./start.sh`, then run
+`docker compose exec app node scripts/seed-review-lessons.js` and
+`docker compose restart app`. The local preview uses a deterministic reviewer.
+Use Archil mode to see recalled lessons reach the review agent.
+
 ### Expense review evals
 
 Run `npm test` for deterministic replays of the two finance and HR travel

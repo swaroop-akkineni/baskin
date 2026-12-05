@@ -4,6 +4,7 @@ import { assessExpense, budgetConfig, bucketId, resolveBudget, supportedCurrency
 import { makeSandboxWorker } from './sandbox.js';
 import { withExpenseWorkspace } from './expense-workspace.js';
 import { makeContextConnectors, normalizeCompany } from './expense-context.js';
+import { makeReviewMemory } from './review-memory.js';
 
 function reject(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -60,14 +61,16 @@ function demoExpenseReview({ expense, published }) {
   };
 }
 
-export async function makeExpenses({ storage, org, serialize, getPolicies, getPolicyVersion, ramp }) {
+export async function makeExpenses({ storage, org, serialize, getPolicies, getPolicyVersion, ramp,
+  createWorker = makeSandboxWorker }) {
   const root = 'orgs/' + org + '/';
   const budgets = budgetConfig(process.env.EXPENSE_BUDGETS_JSON, storage.mode);
   const lookupContext = makeContextConnectors();
+  const recall = storage.mode === 'archil' ? await makeReviewMemory() : null;
   const { entries, save, reconcile } = await openExpenseLedger(storage, root);
   let queue = Promise.resolve();
   const jobs = new Set();
-  const run = storage.mode === 'local' ? demoExpenseReview : await makeSandboxWorker({
+  const run = storage.mode === 'local' ? demoExpenseReview : await createWorker({
     kind: 'expense',
     entry: new URL('./expense-worker.js', import.meta.url),
     instructionsPath: new URL('./agent/expense-instructions.md', import.meta.url),
@@ -102,8 +105,8 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
       } else {
         const { version, published } = await getPolicies();
         policyVersion = version;
-        const [stored, context] = await Promise.all([
-          storage.read(root + 'company/context.json'), lookupContext(entry, expense),
+        const [stored, context, researchHints] = await Promise.all([
+          storage.read(root + 'company/context.json'), lookupContext(entry, expense), recall?.(expense),
         ]);
         const company = [...normalizeCompany(stored), ...context.records];
         contextStatus = context.status;
@@ -111,7 +114,8 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
           id: 'expense-receipt', system: 'expense', title: 'Itemized receipt', text: expense.receiptText,
         }] : [])];
         const { employeeReference, receiptText, ...expenseSummary } = expense;
-        const input = { reviewId: entry.reviewId, expense: expenseSummary, contextStatus };
+        const input = { reviewId: entry.reviewId, expense: expenseSummary, contextStatus,
+          ...(researchHints?.length && { researchHints }) };
         const raw = storage.mode === 'local' ? await run({ expense, published }) :
           await withExpenseWorkspace({ storage, root, published, evidence }, (mounts) => run(input, mounts));
         // A submitter's department hint alone cannot rule out a published restriction.

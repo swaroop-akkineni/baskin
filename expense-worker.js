@@ -14,7 +14,12 @@ async function main() {
     readFile(resolve(contextRoot, 'catalog.json'), 'utf8'),
     readFile(instructionsPath, 'utf8'),
   ]);
-  const { expense, contextStatus } = JSON.parse(input);
+  const { expense, contextStatus, researchHints } = JSON.parse(input);
+  const prompt = { expense, contextStatus };
+  if (Array.isArray(researchHints) && researchHints.length) {
+    prompt.researchHints = researchHints.slice(0, 3).map(({ lessonId, appliesWhen, check }) =>
+      ({ lessonId, appliesWhen, check }));
+  }
   const catalog = JSON.parse(manifest);
   const { tools, webSources, disclosedSources, disclosedRules } = expenseTools({
     expense, catalog,
@@ -46,7 +51,7 @@ async function main() {
     },
   });
   const result = await agent.generate({
-    prompt: JSON.stringify({ expense, contextStatus }),
+    prompt: JSON.stringify(prompt),
     abortSignal: AbortSignal.timeout(config.timeoutMs),
   });
   if (!result.steps[0]?.toolResults.some(({ toolName }) => toolName === 'context_catalog')) {

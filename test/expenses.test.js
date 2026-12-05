@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { ObjectId } from 'mongodb';
 import sharp from 'sharp';
@@ -371,6 +374,63 @@ test('an exhausted budget explains a decline even when policy would allow the ex
   const review = bridge.summary({ _id: new ObjectId(), review_pending: false });
   assert.equal(review.status, 'declined');
   assert.match(review.reason, /no budget was available/);
+});
+
+test('an Archil review receives approved Cognee hints and still runs when recall fails', async (t) => {
+  isolateLocalReview(t);
+  const dir = await mkdtemp(join(tmpdir(), 'baskin-review-memory-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const datasetId = 'd9562f09-0218-4498-8cd9-7d39b372c4a1';
+  const dataId = '2a45fbd1-2aad-4936-861d-1d9783220c40';
+  const lesson = { lessonId: 'fitness', appliesWhen: 'Fitness class pack', check: 'Check which services the invoice covers.' };
+  const manifest = join(dir, 'lessons.json');
+  await writeFile(manifest, JSON.stringify({ datasetId, lessons: [{ dataId, ...lesson, topics: ['wellness'] }] }));
+  for (const [key, value] of Object.entries({ COGNEE_BASE_URL: 'https://cognee.example',
+    COGNEE_API_KEY: 'test-key', COGNEE_TENANT_ID: 'test-tenant',
+    COGNEE_DATASET_ID: datasetId, COGNEE_LESSONS_FILE: manifest })) {
+    const before = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
+  }
+
+  const requests = [];
+  let offline = false;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push(options.body);
+    return offline ? new Response(null, { status: 503 }) : Response.json([
+      { source: 'graph', dataset_id: datasetId, metadata: { data_id: dataId } },
+    ]);
+  });
+  const state = new Map();
+  const workerCalls = [];
+  const run = async (input, [{ subdirectory }]) => {
+    workerCalls.push({ input, catalog: state.get(subdirectory + '/catalog.json') });
+    return { decision: 'escalate', category: 'Wellness', tags: [], policies: [], citations: [],
+      reason: 'Confirm what the invoice covers.' };
+  };
+  const reviewer = await makeExpenses({
+    storage: { mode: 'archil', diskId: 'test-disk', read: async (key) => state.get(key),
+      write: async (key, value) => state.set(key, value),
+      removeMany: async (keys) => { for (const key of keys) state.delete(key); } },
+    org: 'test', serialize: (task) => task(), getPolicies: async () => ({ version: 1, published: [] }),
+    getPolicyVersion: () => 1, createWorker: async () => run,
+  });
+  const expense = { categoryHint: 'wellness', amountMinor: 2000, currency: 'USD',
+    receiptText: 'Fitness class pack. Payment reference original-receipt-data.' };
+  const first = await reviewer.submitReimbursement('first', expense);
+  await t.waitFor(() => assert.equal(reviewer.get(first.expense.id)?.status, 'needs_review'));
+  assert.equal(workerCalls.length, 1);
+  assert.deepEqual(workerCalls[0].input.researchHints, [lesson]);
+  assert.deepEqual(workerCalls[0].catalog.map(({ id }) => id), ['expense-receipt']);
+  assert.doesNotMatch(requests[0], /original-receipt-data/);
+
+  offline = true;
+  const second = await reviewer.submitReimbursement('second', expense);
+  await t.waitFor(() => assert.equal(reviewer.get(second.expense.id)?.status, 'needs_review'));
+  assert.equal(workerCalls.length, 2);
+  const { input } = workerCalls[1];
+  assert.equal(Object.hasOwn(input, 'researchHints'), false);
+  assert.equal(reviewer.get(second.expense.id).report.reason, 'Confirm what the invoice covers.');
 });
 
 test('an amountless receipt enters human review and reimbursement history reflects resolution', async (t) => {

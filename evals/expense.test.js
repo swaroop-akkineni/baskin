@@ -17,7 +17,7 @@ const modelId = process.env.MODEL_ID || 'gpt-4.1-mini';
 const worker = fileURLToPath(new URL('../expense-worker.js', import.meta.url));
 const instructions = fileURLToPath(new URL('../agent/expense-instructions.md', import.meta.url));
 
-function completion(request, fixture, step) {
+function completion(request, fixture, step, citeHint) {
   const tool = (id, name, args) => ({
     id, type: 'function', function: { name, arguments: JSON.stringify(args) },
   });
@@ -39,6 +39,10 @@ function completion(request, fixture, step) {
       sourceId, quote: fixture.records.find(({ id }) => id === sourceId)?.text || fixture.web.description,
     })),
   };
+  if (citeHint) {
+    const { lessonId, check } = fixture.researchHints[0];
+    proposal.citations.push({ sourceId: lessonId, quote: check });
+  }
   return {
     id: 'fixture-' + step, created: 0, model: request.model,
     choices: [{ index: 0, finish_reason: toolCalls.length ? 'tool_calls' : 'stop',
@@ -47,12 +51,20 @@ function completion(request, fixture, step) {
   };
 }
 
-for (const fixture of cases) {
+const travelWithHint = {
+  ...cases.find(({ name }) => name === 'SOR · business travel'),
+  name: 'Airfare lesson guides research but cannot be cited',
+  researchHints: [{ lessonId: 'airfare-check', appliesWhen: 'Airfare for a client visit',
+    check: 'Match the booking to Finance and verify the trip dates against the HR assignment.' }],
+};
+for (const fixture of [...cases, travelWithHint]) {
   test((live ? 'Model eval ' : 'Deterministic replay ') + fixture.name, { timeout: 110_000 }, async (t) => {
     if (live) assert.ok(apiKey, 'Set MODEL_API_KEY or OPENAI_API_KEY for live model evals.');
     const dir = await mkdtemp(join(tmpdir(), 'baskin-eval-'));
     t.after(() => rm(dir, { recursive: true, force: true }));
     let modelCalls = 0;
+    let firstPrompt;
+    let citeHint = false;
     let searchCalls = 0;
     const requests = [];
     const mocks = createServer(async (req, res) => {
@@ -65,7 +77,8 @@ for (const fixture of cases) {
         requests.push(body);
         res.end(JSON.stringify({ results: { web: fixture.web ? [fixture.web] : [] } }));
       } else if (!live && req.url === '/v1/chat/completions') {
-        res.end(JSON.stringify(completion(body, fixture, modelCalls++)));
+        if (!modelCalls) firstPrompt = JSON.parse(body.messages.find(({ role }) => role === 'user').content);
+        res.end(JSON.stringify(completion(body, fixture, modelCalls++, citeHint)));
       } else {
         res.writeHead(404).end();
       }
@@ -90,8 +103,10 @@ for (const fixture of cases) {
       assert.equal(mount.readOnly, true);
       const input = join(dir, 'input.json');
       const output = join(dir, 'output.json');
-      await writeFile(input, JSON.stringify({ expense: fixture.expense }));
-      await promisify(execFile)(process.execPath, [worker, input, output, instructions], {
+      const workerInput = { expense: fixture.expense };
+      if (fixture.researchHints) workerInput.researchHints = fixture.researchHints;
+      await writeFile(input, JSON.stringify(workerInput));
+      const runWorker = () => promisify(execFile)(process.execPath, [worker, input, output, instructions], {
         env: {
           ...process.env,
           MODEL_BASE_URL: live ? process.env.MODEL_BASE_URL || 'https://api.openai.com/v1' : origin + '/v1',
@@ -102,6 +117,8 @@ for (const fixture of cases) {
           EXPENSE_CONTEXT_ROOT: join(dir, mount.subdirectory),
         },
       });
+      await runWorker();
+      if (!live) assert.deepEqual(firstPrompt, workerInput);
       const report = JSON.parse(await readFile(output, 'utf8'));
       const decision = assessExpense(report, fixture.expense, [fixture.policy], fixture.records);
       assert.equal(decision.decision, fixture.decision, decision.reason);
@@ -120,6 +137,12 @@ for (const fixture of cases) {
         const allocation = resolveBudget({}, { default: { currency: 'USD', limitMinor: 100000 } },
           'USD', decision.eligibleMinor, decision.budgetBucket);
         assert.equal(allocation.approvedMinor, fixture.expense.amountMinor);
+      }
+      if (fixture.researchHints && !live) {
+        citeHint = true;
+        modelCalls = 0;
+        await assert.rejects(runWorker(), { code: 1 });
+        assert.equal(modelCalls, 3, 'The scripted model delivered its report with a forged citation.');
       }
     });
   });
