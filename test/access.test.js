@@ -92,6 +92,9 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   }
   const inbox = '/api/expense-reviews';
   await request(inbox, { status: 401 });
+  const login = await (await request('/login')).text();
+  assert.match(login, /<form id="login-form" method="post"/);
+  assert.match(login, /<button[^>]*type="submit"[^>]*disabled/);
   const theme = await request('/theme.css');
   assert.match(theme.headers.get('content-type'), /^text\/css/);
   assert.equal((await request('/expenses', { status: 303 })).headers.get('location'), '/login?next=%2Fexpenses');
@@ -143,6 +146,11 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   await request(inbox + '/' + pending.id + '/decision', {
     cookie: alice, method: 'POST', body: { decision: 'decline', note: 'No receipt.' }, status: 403,
   });
+  const questionPath = inbox + '/' + pending.id + '/question';
+  const question = { question: 'How have past meal reviews been resolved?' };
+  await request(questionPath, { method: 'POST', body: question, status: 401 });
+  await request(questionPath, { cookie: alice, method: 'POST', body: question, status: 403 });
+  await request(questionPath, { cookie: reviewer, method: 'POST', body: question, status: 503 });
 
   const reviewerNote = 'The requested itemized receipt was unavailable.';
   await request(inbox + '/' + pending.id + '/decision', {
@@ -207,6 +215,7 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   assert.deepEqual((await (await request(inbox, isolated)).json()).expenses, []);
   await request('/api/policies/' + policy.id, { ...isolated, status: 404 });
   await request(receiptPath, { ...isolated, status: 404 });
+  await request(questionPath, { ...isolated, method: 'POST', body: question, status: 404 });
   await request(inbox, { origin: secondWorkspace, cookie: reviewer, status: 401 });
 
   const logout = await request('/api/session', { cookie: alice, method: 'DELETE' });

@@ -388,7 +388,7 @@ async function createCompany({ storage, settings }) {
         return json(res, result, 202);
       }
     }
-    const expenseRoute = path.match(/^\/api\/expense-reviews\/([a-f0-9]{32})(?:\/(decision|retry|receipt))?$/);
+    const expenseRoute = path.match(/^\/api\/expense-reviews\/([a-f0-9]{32})(?:\/(decision|retry|receipt|question))?$/);
     if (expenseRoute) {
       const [, id, action] = expenseRoute;
       if (action === 'receipt' && req.method === 'GET') {
@@ -405,6 +405,10 @@ async function createCompany({ storage, settings }) {
       if (action === 'decision' && req.method === 'POST') {
         requireReviewer(user);
         return json(res, await expenses.decide(id, await readBody(req), user));
+      }
+      if (action === 'question' && req.method === 'POST') {
+        requireReviewer(user);
+        return json(res, await expenses.ask(id, await readBody(req), user));
       }
       if (action === 'retry' && req.method === 'POST') {
         requireReviewer(user);

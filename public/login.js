@@ -24,3 +24,5 @@ form.addEventListener('submit', async (event) => {
     submit.disabled = false;
   }
 });
+
+submit.disabled = false;

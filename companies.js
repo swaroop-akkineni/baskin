@@ -15,12 +15,22 @@ export async function loadCompanies(env = process.env) {
   const diskIds = new Set();
   const rampBusinesses = new Set();
   const rampSecrets = new Set();
+  const memoryDatasets = new Set();
   for (const company of configured) {
-    const { id, diskId, ramp = {}, context = {}, budget } = company;
+    const { id, diskId, ramp = {}, context = {}, budget, cognee, legacyExpenseOwnersFile } = company;
     if (!/^[a-z0-9_-]{1,36}$/.test(id ?? '') || companies.has(id)) throw new Error('Invalid or duplicate company ID');
     if (file && !diskId && env.ARCHIL_API_KEY) throw new Error('Configure a distinct Archil disk for every company');
     if (diskId && diskIds.has(diskId.toLowerCase())) throw new Error('Companies cannot share an Archil disk');
     if (diskId) diskIds.add(diskId.toLowerCase());
+    if (cognee !== undefined) {
+      const dataset = cognee?.datasetId;
+      if (!uuid(dataset) || memoryDatasets.has(dataset.toLowerCase()) ||
+          ![cognee.baseUrl, cognee.apiKey].every((value) => typeof value === 'string' && value.trim()) ||
+          (cognee.tenantId !== undefined && typeof cognee.tenantId !== 'string')) {
+        throw new Error('Each Cognee connection requires credentials and a unique dataset');
+      }
+      memoryDatasets.add(dataset.toLowerCase());
+    }
     const settings = file ? {
       RAMP_BUSINESS_ID: ramp.businessId?.toLowerCase(), RAMP_WEBHOOK_SECRET: ramp.webhookSecret,
       RAMP_CLIENT_ID: ramp.clientId, RAMP_CLIENT_SECRET: ramp.clientSecret,
@@ -29,6 +39,9 @@ export async function loadCompanies(env = process.env) {
       HR_CONTEXT_URL: context.hrUrl, HR_CONTEXT_TOKEN: context.hrToken,
       EXPENSE_BUDGETS_JSON: budget === undefined ? undefined : JSON.stringify(budget),
       YOU_API_KEY: env.YOU_API_KEY,
+      COGNEE_BASE_URL: cognee?.baseUrl, COGNEE_API_KEY: cognee?.apiKey,
+      COGNEE_TENANT_ID: cognee?.tenantId, COGNEE_DATASET_ID: cognee?.datasetId,
+      BASKIN_LEGACY_EXPENSE_OWNERS_FILE: legacyExpenseOwnersFile,
     } : env;
     if (file && (settings.RAMP_BUSINESS_ID || settings.RAMP_WEBHOOK_SECRET)) {
       if (!uuid(settings.RAMP_BUSINESS_ID) || typeof settings.RAMP_WEBHOOK_SECRET !== 'string' ||
