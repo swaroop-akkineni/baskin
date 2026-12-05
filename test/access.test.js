@@ -88,7 +88,9 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   }
   const inbox = '/api/expense-reviews';
   await request(inbox, { status: 401 });
-  assert.equal((await request('/expenses', { status: 303 })).headers.get('location'), '/login');
+  assert.equal((await request('/expenses', { status: 303 })).headers.get('location'), '/login?next=%2Fexpenses');
+  assert.equal((await request('/reimbursements/', { status: 303 })).headers.get('location'),
+    '/login?next=%2Freimbursements%2F');
   await request('/api/session', { method: 'POST', body: { username: 'alice', password: 'incorrect' }, status: 401 });
   const reviewer = await signIn('reviewer');
   const alice = await signIn('alice');

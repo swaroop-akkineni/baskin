@@ -297,7 +297,8 @@ const server = createServer(async (req, res) => {
     const user = auth.user(req);
     if (!user) {
       if (req.method === 'GET' && (assets.get(path)?.type === 'text/html' || path === '/reimbursements')) {
-        res.writeHead(303, { Location: '/login' });
+        const next = path === '/reimbursements' ? '/reimbursements/' : path;
+        res.writeHead(303, { Location: '/login?next=' + encodeURIComponent(next) });
         return res.end();
       }
       fail(401, 'Sign in to Baskin.');

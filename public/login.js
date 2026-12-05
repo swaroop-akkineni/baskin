@@ -14,7 +14,9 @@ form.addEventListener('submit', async (event) => {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.message);
-    location.replace(result.user.role === 'reviewer' ? '/' : '/expenses');
+    const requested = new URLSearchParams(location.search).get('next');
+    const allowed = result.user.role === 'reviewer' ? ['/', '/expenses', '/reimbursements/'] : ['/expenses'];
+    location.replace(allowed.includes(requested) ? requested : allowed[0]);
   } catch (error) {
     errorMessage.textContent = error.message;
     errorMessage.hidden = false;
