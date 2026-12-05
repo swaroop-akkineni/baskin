@@ -17,9 +17,10 @@ export function normalizeUsername(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
-export async function passwordRecord(password) {
-  if (typeof password !== 'string' || password.length < 12 || password.length > 128) {
-    throw new Error('Use a password between 12 and 128 characters.');
+export async function passwordRecord(password, { localDemo = false } = {}) {
+  const minimum = localDemo ? 1 : 12;
+  if (typeof password !== 'string' || password.length < minimum || password.length > 128) {
+    throw new Error('Use a password between ' + minimum + ' and 128 characters.');
   }
   const salt = randomBytes(16);
   const key = await derive(password, salt, 32, passwordOptions);

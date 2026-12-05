@@ -44,6 +44,12 @@ defaults to `users.json` under `DATA_DIR` and can be changed with
 `BASKIN_USERS_FILE`. It stores salted password hashes and should stay outside
 version control. Restarting the server signs out current sessions.
 
+For the loopback-only Compose preview, pass `--local-demo` before the role to
+create `reviewer` and `submitter` accounts with shorter passwords. Use the same
+hidden input above. For example, pipe the password into
+`docker compose exec -T app node user-add.js --local-demo reviewer reviewer "Reviewer"`.
+Use `--local-demo submitter submitter "Submitter"` for the second account.
+
 Previously anonymous manual expenses remain visible to reviewers as unlinked.
 Submitters see their own agent notes, policy and receipt evidence, public sources,
 and the final justification. Internal finance and HR excerpts stay on the

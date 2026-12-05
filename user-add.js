@@ -3,14 +3,21 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { normalizeUsername, passwordRecord, readUsers, usersPath, uuid } from './users.js';
 
-const [role, candidate, displayName, businessId, userId] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const localDemo = args[0] === '--local-demo';
+if (localDemo) args.shift();
+const [role, candidate, displayName, businessId, userId] = args;
 const username = normalizeUsername(candidate);
 const companyId = process.env.BASKIN_COMPANY_ID;
 if ((companyId !== undefined && !/^[a-z0-9_-]+$/i.test(companyId)) ||
     !['submitter', 'reviewer'].includes(role) || !/^[a-z0-9][a-z0-9_.-]{2,63}$/.test(username) ||
     !displayName?.trim() || displayName.length > 100 ||
     ((businessId || userId) && (role !== 'submitter' || !uuid(businessId) || !uuid(userId)))) {
-  console.error('Usage: node user-add.js <submitter|reviewer> <username> <display-name> [ramp-business-id ramp-user-id]');
+  console.error('Usage: node user-add.js [--local-demo] <submitter|reviewer> <username> <display-name> [ramp-business-id ramp-user-id]');
+  process.exitCode = 1;
+} else if (localDemo && (username !== role || businessId || companyId || process.env.BASKIN_COMPANIES_FILE ||
+    process.env.ARCHIL_DISK_ID || process.env.PUBLIC_ORIGIN || process.env.SESSION_SECURE === 'true')) {
+  console.error('Local demo mode is only for the reviewer and submitter accounts in the local preview.');
   process.exitCode = 1;
 } else if (process.stdin.isTTY) {
   console.error('Pipe a password to stdin. See the README for a hidden-input command.');
@@ -24,7 +31,7 @@ if ((companyId !== undefined && !/^[a-z0-9_-]+$/i.test(companyId)) ||
       if (input.length > 130) throw new Error('Password input is too long.');
     }
     const password = input.replace(/\r?\n$/, '');
-    const hashed = await passwordRecord(password);
+    const hashed = await passwordRecord(password, { localDemo });
     await mkdir(dirname(path), { recursive: true });
     const lock = path + '.lock';
     await writeFile(lock, '', { flag: 'wx', mode: 0o600 });
