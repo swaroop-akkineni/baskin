@@ -12,16 +12,16 @@ const ruleSchema = scopeSchema.extend({
   capCents: z.number().int().nonnegative().nullable(),
   currency: z.string().nullable(),
   budgetBucket: z.string().nullable(),
-  quote: z.string(),
+  quote: z.string().describe("Exact text copied from the draft or a clarification answer, including punctuation."),
 });
 
 const findingSchema = z.object({
   question: z.string(),
   example: z.string(),
-  draftQuote: z.string(),
+  draftQuote: z.string().describe("Exact text copied from the draft or a clarification answer."),
   related: z.object({
     revisionId: z.string(),
-    quote: z.string(),
+    quote: z.string().describe("Exact text copied from the draft or a clarification answer, including punctuation."),
   }).nullable(),
 });
 

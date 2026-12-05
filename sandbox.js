@@ -64,7 +64,14 @@ export async function makeSandboxWorker({ kind, entry, instructionsPath, extraEn
           error: diagnostic[1], httpStatus: diagnostic[2] });
         throw new Error('Archil ' + kind + ' worker failed');
       }
-      const output = JSON.parse(result.stdout);
+      const chunks = [];
+      let size = 0;
+      await sandbox.files.downloadFile('/workspace/result.json', (chunk) => {
+        size += chunk.byteLength;
+        if (size > 1024 * 1024) throw new Error('Archil worker result exceeded 1 MiB');
+        chunks.push(Buffer.from(chunk));
+      });
+      const output = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       completed = true;
       return output;
     } finally {

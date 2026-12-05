@@ -154,7 +154,6 @@ async function main() {
     ...(receiptExtract && { receiptExtract }),
   };
   await writeFile(resultPath, JSON.stringify(report));
-  console.log(JSON.stringify(report));
 }
 
 main().catch((error) => {

@@ -11,7 +11,7 @@ async function main() {
     readFile(inputPath, 'utf8'),
     readFile(instructionsPath, 'utf8'),
   ]);
-  const { draft, published } = JSON.parse(inputJson);
+  const { draft, published, feedback } = JSON.parse(inputJson);
   const config = getAgentConfig();
   const provider = createOpenAICompatible({
     name: 'policy-review',
@@ -22,7 +22,7 @@ async function main() {
 
   const agent = new ToolLoopAgent({
     model: provider.chatModel(config.modelId),
-    instructions,
+    instructions: feedback ? instructions + '\nThe previous result failed verification. ' + feedback : instructions,
     tools: policyTools(published),
     output: Output.object({ name: 'PolicyReview', schema: reviewSchema }),
     stopWhen: stepCountIs(config.maxSteps),
