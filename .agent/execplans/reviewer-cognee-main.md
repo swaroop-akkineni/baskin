@@ -10,8 +10,8 @@ A signed-in reviewer can ask about prior human expense decisions from a case and
 
 - [x] (2026-12-05) Verified the latest GitHub main and compared six open branch refs. Started a consolidation merge from main in a clean checkout.
 - [x] (2026-12-05) Ported and tested the Cognee flow, receipt prompt improvements, compatible review fixes, and prototype archive.
-- [ ] Verify the merge, pull main again, publish, confirm branch ancestry, and retire merged remote branches.
-- [ ] Rebuild the existing preview from the updated main and check it while preserving volumes.
+- [x] (2026-12-05) Published merge `a8ffb97` to main, verified all six branch tips are in its history, and confirmed GitHub lists only main.
+- [x] (2026-12-05) Rebuilt the existing preview from published main. MongoDB and the app reported healthy, and the preview served the updated sign-in form.
 
 ## Surprises & Discoveries
 
@@ -24,7 +24,7 @@ The older Cognee branch preceded main's company-scoped access controls. Its auto
 
 ## Outcomes & Retrospective
 
-The merged application uses explicit reviewer lookups and submits a structured outcome after a saved human decision. Local workflow and provider tests exercise both triggers and confirm retry behavior. Publishing and preview verification use the main branch tip after the integration commit exists.
+The merged application uses explicit reviewer lookups and submits a structured outcome after a saved human decision. The Node suite passed 67 tests. Its live Archil test was skipped. Cognee calls were tested with fixtures because the local preview has no configured Cognee dataset or credentials. The Flask prototype passed syntax checks, while its tests require separate Python dependencies. The Compose project retained its existing data volumes.
 
 ## Context and Orientation
 
