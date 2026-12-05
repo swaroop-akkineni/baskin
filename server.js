@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { capReviewQuestions, makeReviewer } from './review.js';
+import { capReviewQuestions, finishClarificationReview, makeReviewer } from './review.js';
 import { loadCompanies } from './companies.js';
 import { MongoClient } from 'mongodb';
 import { makeExpenseRoutes, readForm, readReceipt } from './expenses.js';
@@ -179,6 +179,7 @@ async function createCompany({ storage, settings }) {
       if (!draft) throw new Error('Missing draft');
       answered = !!draft.answers?.length;
       review = await reviewPolicy({ reviewId: entry.reviewId, draft, published });
+      if (answered) review = finishClarificationReview(review);
     } catch (error) {
       console.error('Validation failed', entry.reviewId, error.name);
       review = { error: 'Validation failed. Retry this draft.' };
@@ -191,8 +192,19 @@ async function createCompany({ storage, settings }) {
         ...review, id: entry.reviewId, revisionId: entry.draftId,
         publishedVersion: entry.reviewVersion,
       });
-      await updateCatalog({ ...current, status });
+      const result = { ...current, status };
+      const publish = status === 'ready' && current.publishAfterReviewBy &&
+        current.reviewVersion === catalog.publishedVersion;
+      await updateCatalog(publish ? publishedRevision(result, current.publishAfterReviewBy) : result, !!publish);
     });
+  }
+
+  function publishedRevision(entry, reviewerId) {
+    const { publishAfterReviewBy, ...draft } = entry;
+    return {
+      ...draft, publishedId: draft.draftId, publishedReviewId: draft.reviewId,
+      publishedAt: new Date().toISOString(), publishedBy: reviewerId,
+    };
   }
 
   function publishedPolicies(snapshot, excludeId) {
@@ -250,10 +262,7 @@ async function createCompany({ storage, settings }) {
       const review = await storage.read(reviewKey(entry.id, entry.reviewId));
       if (!review || review.revisionId !== entry.draftId || review.publishedVersion !== catalog.publishedVersion ||
           review.error || review.findings.length) fail(409, 'A clear review is required.');
-      const published = {
-        ...entry, publishedId: entry.draftId, publishedReviewId: entry.reviewId,
-        publishedAt: new Date().toISOString(), publishedBy: reviewer.id,
-      };
+      const published = publishedRevision(entry, reviewer.id);
       await updateCatalog(published, true);
       return details(published);
     }
@@ -289,7 +298,10 @@ async function createCompany({ storage, settings }) {
       createdAt: new Date().toISOString(), createdBy: reviewer.id,
     };
     const revisionIds = [revision.id, ...(entry?.revisionIds ?? (entry ? [entry.draftId] : []))];
-    const next = queueReview({ ...entry, id: policyId, title, draftId: revision.id, revisionIds, updatedAt: revision.createdAt });
+    const next = queueReview({
+      ...entry, id: policyId, title, draftId: revision.id, revisionIds, updatedAt: revision.createdAt,
+      publishAfterReviewBy: action === 'answer' ? reviewer.id : undefined,
+    });
     await storage.write(revisionKey(policyId, revision.id), revision);
     await updateCatalog(next);
     startReview(next);

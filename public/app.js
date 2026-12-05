@@ -143,16 +143,22 @@ function renderReview() {
     return input;
   });
   if (needsEdit) return;
-  const submit = el('button', 'Save answers & revalidate', 'primary');
+  const submit = el('button', 'Submit answers & publish', 'primary');
   submit.id = 'answer-submit';
   submit.disabled = dirty();
   form.append(submit);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     action('answer', { title: $('title').value, text: $('policy-text').value,
-      reviewId: selected.reviewId, answers: inputs.map((input) => input.value) }, 'Answers saved. Review queued.');
+      reviewId: selected.reviewId, answers: inputs.map((input) => input.value) }, 'Answers saved. Publishing if validation clears.');
   });
   content.append(form);
+}
+
+function renderPublished() {
+  $('published').hidden = !selected?.published;
+  $('published-text').textContent = selected?.published ?
+    [selected.published.text, ...selected.published.answers.map(({ question, answer }) => question + '\n' + answer)].join('\n\n') : '';
 }
 
 function renderEditor() {
@@ -170,9 +176,7 @@ function renderEditor() {
   const answers = selected?.draft?.answers || [];
   $('clarifications').hidden = !answers.length;
   $('clarification-text').textContent = answers.map(({ question, answer }) => question + '\n' + answer).join('\n\n');
-  $('published').hidden = !selected?.published;
-  $('published-text').textContent = selected?.published ?
-    [selected.published.text, ...selected.published.answers.map(({ question, answer }) => question + '\n' + answer)].join('\n\n') : '';
+  renderPublished();
   $('history').hidden = !selected?.draft?.parentId;
   $('history').open = false;
   $('history-content').replaceChildren();
@@ -282,9 +286,17 @@ async function poll() {
     try {
       const next = await api('/' + previous.id);
       if (token === refreshToken && !busy && next.draftId === previous.draftId &&
-          (next.status !== previous.status || next.stale !== previous.stale || next.reviewId !== previous.reviewId)) {
+          (next.status !== previous.status || next.stale !== previous.stale ||
+            next.reviewId !== previous.reviewId || next.publishedId !== previous.publishedId)) {
         selected = next;
+        $('status').textContent = stateOf(next);
+        renderPublished();
+        policies = policies.map((policy) => policy.id === next.id ? next : policy);
+        list();
         renderReview();
+        if (next.publishedId !== previous.publishedId && next.publishedId === next.draftId) {
+          notice('Policy published.');
+        }
       }
     } catch (error) {
       if (previous.status === 'queued') notice(error.message, true);

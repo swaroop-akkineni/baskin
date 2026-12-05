@@ -16,6 +16,7 @@ const ruleSchema = scopeSchema.extend({
 });
 
 const findingSchema = z.object({
+  kind: z.enum(['conflict', 'clarification']).describe('Conflict only for incompatible rules. Use clarification for other questions.'),
   question: z.string(),
   example: z.string(),
   draftQuote: z.string().describe("Exact text copied from the draft or a clarification answer."),

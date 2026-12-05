@@ -295,6 +295,25 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
     assert.deepEqual(edited.draft.answers, []);
   });
 
+  await t.test('resolved clarification answers publish the verified revision', async () => {
+    const policyText = { title: 'Client meal clarification', text: 'A reimbursement policy for meals at client meetings.' };
+    const draftPolicy = await (await request('/api/policies', {
+      cookie: reviewer, method: 'POST', status: 201, body: policyText,
+    })).json();
+    const path = '/api/policies/' + draftPolicy.id;
+    const current = await waitFor(path, reviewer, 'questions');
+    const submitted = await (await request(path + '/answer', {
+      cookie: reviewer, method: 'POST', body: {
+        ...policyText, revisionId: current.draftId, reviewId: current.reviewId,
+        answers: ['Client dinners are reimbursable up to $100, excluding alcohol.'],
+      },
+    })).json();
+    const result = await waitFor(path, reviewer, 'ready');
+    assert.equal(result.publishedId, submitted.draftId);
+    assert.equal(result.publishedBy, accounts[0].id);
+    assert.equal(result.publishedReviewId, result.reviewId);
+  });
+
   const logout = await request('/api/session', { cookie: alice, method: 'DELETE' });
   assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
   await request(inbox, { cookie: alice, status: 401 });

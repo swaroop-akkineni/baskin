@@ -7,11 +7,21 @@ const excerpts = (revision) => [revision.text, ...revision.answers.map(({ answer
 const cited = (revision, quote) => usable(quote) && excerpts(revision).some((text) => text.includes(quote));
 const invalid = (message) => Object.assign(new Error(message), { name: 'InvalidPolicyReview' });
 
+const isConflictFinding = (finding) =>
+  finding.kind === 'conflict' || (finding.kind === undefined && !!finding.related);
+
 export function capReviewQuestions(review) {
   if (review?.findings?.length > MAX_POLICY_QUESTIONS) {
-    return { ...review, findings: review.findings.slice(0, MAX_POLICY_QUESTIONS) };
+    const conflicts = review.findings.filter(isConflictFinding);
+    const clarifications = review.findings.filter((finding) => !isConflictFinding(finding));
+    return { ...review, findings: [...conflicts, ...clarifications].slice(0, MAX_POLICY_QUESTIONS) };
   }
   return review;
+}
+
+export function finishClarificationReview(review) {
+  if (!review.rules.length) return review;
+  return { ...review, findings: review.findings.filter(isConflictFinding) };
 }
 
 function validateReview(review, { draft, published }) {
@@ -36,15 +46,20 @@ function validateReview(review, { draft, published }) {
     }
   }
   for (const rule of review.rules) {
-    for (const revision of published) {
+    for (const revision of [{ rules: review.rules }, ...published]) {
       const conflict = exactConflict(rule, revision);
-      if (conflict && !review.findings.some((finding) => finding.related?.revisionId === revision.id &&
-        finding.draftQuote === rule.quote && finding.related.quote === conflict.quote)) {
+      if (!conflict) continue;
+      const existing = review.findings.find((finding) => finding.draftQuote === rule.quote &&
+        (revision.id ? finding.related?.revisionId === revision.id && finding.related.quote === conflict.quote : !finding.related));
+      if (existing) {
+        existing.kind = 'conflict';
+      } else {
         review.findings.push({
+          kind: 'conflict',
           question: 'Should this expense category be allowed or denied for ' + rule.audience + '?',
           example: 'An expense in ' + rule.category + ' submitted by someone in ' + rule.audience + '.',
           draftQuote: rule.quote,
-          related: { revisionId: revision.id, quote: conflict.quote },
+          related: revision.id ? { revisionId: revision.id, quote: conflict.quote } : null,
         });
       }
     }
@@ -85,6 +100,7 @@ function demoReview({ draft, published }) {
     rules.push(rule(exclusion ? 'Client dinner food' : 'Client dinners', 'allow', dinner, cap));
     if (alcoholPolicy && !exclusion) {
       findings.push({
+        kind: 'conflict',
         question: 'Should the client dinner policy cover food only, excluding alcohol?',
         example: 'A client dinner costs $80, including $15 of wine. Which charges qualify?',
         draftQuote: dinner,
@@ -94,6 +110,7 @@ function demoReview({ draft, published }) {
   }
   if (!rules.length || (dinner && cap === undefined)) {
     findings.push({
+      kind: 'clarification',
       question: 'Can you restate this as a client dinner allowance or an alcohol exclusion for the demo?',
       example: 'Client dinners are reimbursable up to $100, excluding alcohol.',
       draftQuote: draft.text,
@@ -123,6 +140,7 @@ export async function makeReviewer(mode) {
     return {
       rules: [],
       findings: [{
+        kind: 'clarification',
         question: 'Can you confirm exactly which expenses qualify and state any amount limit and its currency?',
         example: 'Client dinners are reimbursable up to USD 60 per expense with an itemized receipt.',
         draftQuote: input.draft.text.trim().slice(0, 300),
