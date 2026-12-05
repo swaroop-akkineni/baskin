@@ -164,13 +164,14 @@ test('invalid reviewed receipt fields are rejected before inserting the expense'
 test('receipt extraction uses validated image bytes and never queries or writes the database', async (t) => {
   const details = {
     merchant: 'Example Gym', amount_cents: 12_500, currency: 'USD',
-    purchase_date: '2026-12-03', posted_date: null, purchaser: null, merchant_address: null,
+    purchase_date: '2026-12-03', posted_date: null, purchaser: null, merchant_address: null, receipt_text: null,
   };
   const extractor = t.mock.fn(async () => details);
   const { get, extract, collection, ping } = await fixture(t, extractor);
   assert.deepEqual(await (await get('/api/expenses/extract')).json(), { enabled: true });
   const valid = await extract({}, jpeg, 'image/jpeg');
   assert.equal(valid.status, 200);
+  assert.match(valid.headers.get('content-type'), /^application\/json\b/);
   assert.deepEqual(await valid.json(), { details });
   assert.deepEqual(extractor.mock.calls[0].arguments[0], {
     data: jpeg, content_type: 'image/jpeg', size_bytes: jpeg.byteLength,

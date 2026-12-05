@@ -55,6 +55,12 @@ test('requests editable receipt fields and itemized evidence in one Gemini call'
   assert.deepEqual(await extract(input), details);
 });
 
+test('returns a complete JSON object when no single purchase can be identified', async () => {
+  const empty = Object.fromEntries(Object.keys(details).map((key) => [key, null]));
+  const extract = makeReceiptExtractor({ apiKey: 'test-key', fetchImpl: async () => geminiResult(empty) });
+  assert.deepEqual(await extract(input), empty);
+});
+
 test('does not prefill invalid values or unexpected properties from model output', async () => {
   const extract = makeReceiptExtractor({
     apiKey: 'test-key',
@@ -85,6 +91,7 @@ test('does not prefill invalid values or unexpected properties from model output
 test('maps quota, invalid response, and network failures to generic errors', async () => {
   const responses = [
     { result: () => Response.json({ error: 'secret provider details' }, { status: 429 }), status: 429 },
+    { result: () => Response.json({ candidates: [{ content: { parts: [{ text: 'Unable to read the receipt.' }] } }] }), status: 502 },
     { result: () => geminiResult({ merchant: 'Incomplete' }), status: 502 },
     { result: () => Response.json({ candidates: [{ finishReason: 'MAX_TOKENS' }] }), status: 502 },
     { result: () => { throw new Error('request carried secret headers'); }, status: 502 },
