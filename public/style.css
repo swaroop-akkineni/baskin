@@ -1,7 +1,7 @@
 h3, p { margin: 0; }
 h3 { font-size: 15px; }
 textarea, select { font: inherit; }
-:focus-visible { outline: 3px solid #56775d; outline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--cobalt); outline-offset: 3px; }
 
 .section-heading {
   display: flex;
@@ -23,7 +23,7 @@ textarea, select { font: inherit; }
   padding: 10px 11px;
   color: inherit;
   background: #fff;
-  border: 1px solid #dce4da;
+  border: 1px solid var(--border);
   border-radius: 8px;
 }
 
@@ -36,7 +36,7 @@ textarea, select { font: inherit; }
 .quiet {
   min-height: 40px;
   padding: 9px 12px;
-  color: var(--green);
+  color: var(--cobalt);
   background: transparent;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -44,7 +44,7 @@ textarea, select { font: inherit; }
   font-weight: 660;
 }
 
-.quiet:hover:enabled { background: var(--soft-green); }
+.quiet:hover:enabled { background: var(--ice); }
 
 .filter {
   display: flex;
@@ -74,13 +74,13 @@ textarea, select { font: inherit; }
   text-align: left;
 }
 
-.policy-row:hover, .policy-row[aria-current="true"] { background: var(--soft-green); }
+.policy-row:hover, .policy-row[aria-current="true"] { background: var(--ice); }
 .policy-title { overflow-wrap: anywhere; font-size: 14px; font-weight: 650; }
 .pill {
   padding: 4px 8px;
   border-radius: 99px;
-  color: var(--green);
-  background: var(--soft-green);
+  color: var(--cobalt);
+  background: var(--ice);
   white-space: nowrap;
   font-size: 11px;
   font-weight: 650;
@@ -89,7 +89,7 @@ textarea, select { font: inherit; }
 .pill[data-state="questions"], .pill[data-state="stale"], .pill[data-state="failed"],
 .expense-status[data-state="needs_review"] { color: #705534; background: #f5eee2; }
 .expense-status[data-state="declined"] { color: #862d27; background: #fff1ed; }
-.expense-status[data-state="queued"] { color: #47594e; background: #edf0ed; }
+.expense-status[data-state="queued"] { color: var(--muted); background: #f3edf3; }
 
 .muted, .pre, .example { color: var(--muted); font-size: 14px; line-height: 1.55; }
 .pre { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; }
@@ -100,7 +100,7 @@ summary { cursor: pointer; color: var(--muted); }
 .finding label { margin-top: 12px; }
 .example { margin-top: 5px; }
 blockquote {
-  border-left: 2px solid #c9d6bc;
+  border-left: 2px solid #dc91b3;
   color: var(--muted);
   margin: 9px 0;
   padding-left: 10px;
@@ -108,7 +108,7 @@ blockquote {
 }
 .rules ul { margin: 8px 0 0; padding-left: 20px; line-height: 1.55; }
 #notice { margin-bottom: 16px; }
-#notice:not(.is-error) { color: var(--green); background: var(--soft-green); }
+#notice:not(.is-error) { color: var(--cobalt); background: var(--ice); }
 .expense-fields, .expense-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .expense-fields { margin-top: 18px; }
 .expense-summary { border-block: 1px solid var(--border); padding: 13px 0; margin: 14px 0; }
@@ -116,7 +116,7 @@ blockquote {
 .expense-reason { line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .expense-line { margin-top: 14px; }
 .expense-section { margin-top: 20px; }
-.expense-section a { color: var(--green); }
+.expense-section a { color: var(--cobalt); }
 .tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
 .expense-owner { display: block; margin-top: 4px; color: var(--muted); font-weight: 400; }
 #expense-list .expense-category { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
@@ -129,10 +129,18 @@ blockquote {
 .editor .receipt-text-label { margin-top: 18px; }
 .saved-receipt { display: block; max-width: 100%; max-height: 480px; margin-top: 10px; }
 
-.login-preview .preview-stage { min-height: 240px; }
-
-@media (max-width: 800px) {
-  .login-preview { display: none; }
+.sundae-art { display: grid; place-items: center; min-width: 0; }
+.sundae-art img { display: block; width: 100%; max-width: 530px; height: auto; }
+.login-workspace, .studio-hero { align-items: center; }
+.studio-hero { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 36px; }
+.studio-hero h1 em { color: var(--berry); font-weight: 400; }
+.studio-hero p { color: var(--muted); margin: 14px 0 22px; line-height: 1.55; }
+@media (max-width: 680px) {
+  .studio-hero { grid-template-columns: 1fr; }
+  .sundae-art img { max-width: 310px; }
+}
+@media (min-width: 681px) {
+  .login-workspace { grid-template-columns: minmax(0, 420px) minmax(0, 1fr); }
 }
 
 @media (max-width: 400px) {

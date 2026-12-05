@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f7f1">
+  <meta name="theme-color" content="#fff9f2">
   <title>Baskin · Policies</title>
+  <link rel="icon" type="image/svg+xml" href="/brand.svg">
   <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/navigation.css">
@@ -14,7 +15,7 @@
 <body>
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="/"><span class="site-mark" aria-hidden="true">B</span>Baskin</a>
+      <a class="site-brand" href="/"><img src="/brand.svg" alt="" width="36" height="36"><span>Baskin<span class="brand-dot">.</span></span></a>
       <nav class="site-nav" aria-label="Main navigation">
         <a href="/" aria-current="page">Policies</a>
         <a href="/expenses">Expense reviews</a>
@@ -23,10 +24,14 @@
     </div>
   </header>
   <main class="shell">
-    <div class="intro">
-      <div><h1>Expense policies</h1><p>Write policies and review how they apply before publishing.</p></div>
-      <button id="new-policy" class="text-button" type="button">New policy <span aria-hidden="true">＋</span></button>
-    </div>
+    <section class="studio-hero" aria-labelledby="hero-title">
+      <div>
+        <h1 id="hero-title">Expense policies,<br><em>by the scoop.</em></h1>
+        <p>Draft spending rules, check for conflicts, and publish policies your team can follow.</p>
+        <button id="new-policy" class="primary" type="button">New policy <span aria-hidden="true">↗</span></button>
+      </div>
+      <div class="sundae-art" aria-hidden="true"><img src="/sundae.svg" alt="" width="570" height="330"></div>
+    </section>
     <p id="notice" class="form-error" role="status" hidden></p>
     <div class="workspace">
       <section class="panel editor" aria-labelledby="editor-heading">

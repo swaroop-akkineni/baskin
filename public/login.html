@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f7f1">
+  <meta name="theme-color" content="#fff9f2">
   <title>Baskin · Sign in</title>
+  <link rel="icon" type="image/svg+xml" href="/brand.svg">
   <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/navigation.css">
@@ -12,11 +13,11 @@
 </head>
 <body>
   <header class="site-header">
-    <div class="site-header-inner"><a class="site-brand" href="/"><span class="site-mark" aria-hidden="true">B</span>Baskin</a></div>
+    <div class="site-header-inner"><a class="site-brand" href="/"><img src="/brand.svg" alt="" width="36" height="36"><span>Baskin<span class="brand-dot">.</span></span></a></div>
   </header>
-  <main class="shell">
+  <main class="shell login-shell">
     <div class="intro"><h1 id="login-heading">Sign in</h1></div>
-    <div class="workspace">
+    <div class="workspace login-workspace">
       <section class="panel editor" aria-labelledby="login-heading">
         <form id="login-form">
           <label for="username">Username</label>
@@ -29,22 +30,7 @@
           </div>
         </form>
       </section>
-      <div class="panel preview-panel login-preview" aria-hidden="true">
-        <div class="preview-stage">
-          <div class="paper-stack">
-            <div class="paper-back"></div>
-            <div class="paper-front">
-              <i class="paper-logo"></i>
-              <i class="paper-line"></i>
-              <i class="paper-line short"></i>
-              <i class="paper-rule"></i>
-              <i class="paper-line"></i>
-              <i class="paper-line short"></i>
-              <i class="paper-total"></i>
-            </div>
-          </div>
-        </div>
-      </div>
+      <div class="sundae-art" aria-hidden="true"><img src="/sundae.svg" alt="" width="570" height="330"></div>
     </div>
   </main>
 </body>

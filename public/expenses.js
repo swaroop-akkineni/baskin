@@ -260,6 +260,7 @@ $('new-expense').addEventListener('click', () => {
   $('confirmation').hidden = true;
   $('expense-form').hidden = false;
   receiptUpload.clear();
+  delete $('currency').dataset.edited;
   $('choose-file').focus();
 });
 $('view-submission').addEventListener('click', () => {
@@ -272,22 +273,86 @@ function submissionError(message) {
   $('submission-error').hidden = !message;
 }
 
+const extractionButton = $('extract-receipt');
+const extractionStatus = $('extraction-status');
+let extraction;
+
+function extractionMessage(message) {
+  extractionStatus.textContent = message;
+  extractionStatus.hidden = !message;
+}
+
+extractionButton.addEventListener('click', async () => {
+  if (!receiptFile || busy || extraction) return;
+  const controller = new AbortController();
+  extraction = controller;
+  extractionButton.disabled = true;
+  $('submit').disabled = true;
+  extractionMessage('Reading receipt…');
+  const form = new FormData();
+  form.append('receipt', receiptFile);
+  const currencyBefore = $('currency').value;
+  try {
+    const response = await fetch('/api/expense-reviews/extract-receipt', {
+      method: 'POST', body: form, signal: controller.signal,
+    });
+    const details = await response.json();
+    if (!response.ok) throw new Error(details.message);
+    if (controller.signal.aborted || busy) return;
+
+    const currency = $('currency');
+    const amount = $('amount');
+    if (details.currency && !amount.value && currency.value === currencyBefore && !currency.dataset.edited) {
+      currency.value = details.currency;
+    }
+    let filled = false;
+    for (const [id, value] of [
+      ['merchant', details.merchant],
+      ['amount', details.amount_cents && (!details.currency || details.currency === currency.value.toUpperCase())
+        ? String(details.amount_cents / 100)
+        : null],
+      ['receipt-text', details.receipt_text],
+    ]) {
+      const field = $(id);
+      if (value && !field.value.trim()) {
+        field.value = value;
+        filled = true;
+      }
+    }
+    if (filled) submitKey = undefined;
+    extractionMessage(filled ? 'Check the autofilled details before submitting.' : 'No empty fields could be autofilled. Check the receipt and enter any missing details.');
+  } catch (error) {
+    if (!controller.signal.aborted) extractionMessage(error.message || 'Autofill failed. Enter the details manually.');
+  } finally {
+    if (extraction === controller) {
+      extraction = undefined;
+      extractionButton.disabled = false;
+      $('submit').disabled = busy || checkingReceipt;
+    }
+  }
+});
+$('currency').addEventListener('input', (event) => { event.currentTarget.dataset.edited = 'true'; });
+
 const receiptUpload = mountReceipt({
   onChange(file) {
+    extraction?.abort();
+    extraction = undefined;
+    extractionButton.disabled = false;
+    extractionMessage('');
     receiptFile = file;
     if (!busy) submitKey = undefined;
   },
   onError: submissionError,
   onChecking(value) {
     checkingReceipt = value;
-    $('submit').disabled = checkingReceipt || busy;
+    $('submit').disabled = checkingReceipt || busy || !!extraction;
   },
 });
 
 $('expense-form').addEventListener('input', () => { if (!busy) submitKey = undefined; });
 $('expense-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (busy || checkingReceipt) return;
+  if (busy || checkingReceipt || extraction) return;
   busy = true;
   notice();
   submissionError('');

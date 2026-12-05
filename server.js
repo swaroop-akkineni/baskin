@@ -5,12 +5,15 @@ import { makeReviewer } from './review.js';
 import { makeStorage } from './storage.js';
 import { MongoClient } from 'mongodb';
 import { makeExpenseRoutes, readForm, readReceipt } from './expenses.js';
+import { configuredReceiptExtractor } from './receipt-extraction.js';
 import { makeExpenses } from './expense-reviews.js';
 import { makeRampClient, rampEvent } from './ramp.js';
 import { canReview, makeAuth, readUsers } from './users.js';
 
 const storage = await makeStorage();
 const auth = makeAuth(await readUsers());
+const extractReceipt = configuredReceiptExtractor();
+const extractingReceipts = new Set();
 const reviewPolicy = await makeReviewer(storage.mode);
 const mongo = new MongoClient(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017', {
   serverSelectionTimeoutMS: 3000,
@@ -229,6 +232,8 @@ function json(res, data, status = 200) {
 const assets = new Map(await Promise.all([
   ['/', './public/index.html', 'text/html'],
   ['/login', './public/login.html', 'text/html'],
+  ['/brand.svg', './public/brand.svg', 'image/svg+xml'],
+  ['/sundae.svg', './public/sundae.svg', 'image/svg+xml'],
   ['/login.js', './public/login.js', 'text/javascript'],
   ['/session.js', './public/session.js', 'text/javascript'],
   ['/theme.css', './public/theme.css', 'text/css'],
@@ -243,7 +248,7 @@ const assets = new Map(await Promise.all([
 ].map(async ([route, file, type]) => [route, { type, body: await readFile(new URL(file, import.meta.url)) }])));
 
 const contentSecurityPolicy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'";
-const publicAssets = new Set(['/login', '/login.js', '/theme.css', '/style.css', '/navigation.css']);
+const publicAssets = new Set(['/brand.svg', '/sundae.svg', '/login', '/login.js', '/theme.css', '/style.css', '/navigation.css']);
 function sendAsset(res, asset, path) {
   if (path === '/expenses') {
     res.setHeader('Content-Security-Policy', contentSecurityPolicy + "; img-src 'self' blob:");
@@ -327,6 +332,17 @@ const server = createServer(async (req, res) => {
       requireReviewer(user);
       const data = await readBody(req);
       return json(res, await expenses.saveCompany(data.records));
+    }
+    if (path === '/api/expense-reviews/extract-receipt' && req.method === 'POST') {
+      if (canReview(user)) fail(403, 'Use a submitter account to scan a receipt.');
+      if (!extractReceipt) fail(503, 'Receipt autofill is unavailable. Enter the details manually.');
+      if (extractingReceipts.has(user.id)) fail(429, 'A receipt scan is already running.');
+      extractingReceipts.add(user.id);
+      try {
+        return json(res, await extractReceipt(await readReceipt(await readForm(req))));
+      } finally {
+        extractingReceipts.delete(user.id);
+      }
     }
     if (path === '/api/expense-reviews') {
       if (req.method === 'GET') return json(res, { mode: storage.mode, expenses: expenses.list(user) });
