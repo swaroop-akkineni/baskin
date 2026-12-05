@@ -107,11 +107,18 @@ The legacy MongoDB reimbursement API remains available for older records. New ap
 
 ## Company workspaces
 
-Each server process is pinned to one company with `POLICY_ORG`. For a separate
-company deployment, configure that company’s `POLICY_ORG`, `BASKIN_USERS_FILE`,
-connector credentials, and legacy MongoDB database. An expense sandbox mounts
-only a read-only snapshot of its company’s published policies and the evidence
-selected for that review.
+The company storage interface scopes every policy, expense, receipt, and
+company evidence operation to its company prefix. It accepts relative keys and
+creates review mounts only from that company’s staging directory. An expense
+sandbox receives a read-only snapshot of the company’s published policies and
+the evidence selected for that review.
+
+The server selects its workspace at startup using `POLICY_ORG`. For separate
+company deployments, configure each company’s account file, connector
+credentials, and legacy MongoDB database. Companies can share an Archil disk
+through the scoped interface. To isolate tenants at the provider boundary,
+configure a separate Archil disk and credentials scoped to that disk for each
+company.
 
 ## Customize the review agent
 

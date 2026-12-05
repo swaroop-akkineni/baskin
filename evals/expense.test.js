@@ -140,12 +140,12 @@ for (const fixture of [...cases, ...companyExpenseCases]) {
         await Promise.all(paths.map((path) => rm(join(dir, path), { force: true })));
       },
     };
-    const workspace = companyWorkspace('eval-' + (fixture.company ?? 'demo') + '-' + runId);
+    const workspace = companyWorkspace(storage, 'eval-' + (fixture.company ?? 'demo') + '-' + runId);
     await withExpenseWorkspace({
-      storage, workspace, published: [fixture.policy], evidence: fixture.records,
+      storage: workspace, published: [fixture.policy], evidence: fixture.records,
     }, async ([mount]) => {
       assert.equal(mount.readOnly, true);
-      assert.ok(mount.subdirectory.startsWith(workspace.key('expense-workspaces') + '/'));
+      assert.ok(mount.subdirectory.startsWith('orgs/' + workspace.id + '/expense-workspaces/'));
       const input = join(dir, 'input.json');
       const output = join(dir, 'output.json');
       const payload = { expense: fixture.expense, reviewId: randomUUID() };
@@ -208,7 +208,7 @@ test('Archil eval company workspace isolation on a shared disk', { skip: !archil
   const first = companyExpenseCases[0];
   const second = companyExpenseCases.find(({ company }) => company !== first.company);
   const stage = (fixture, run) => withExpenseWorkspace({
-    storage: archilStorage, workspace: companyWorkspace('eval-' + fixture.company + '-' + runId),
+    storage: companyWorkspace(archilStorage, 'eval-' + fixture.company + '-' + runId),
     published: [fixture.policy], evidence: fixture.records,
   }, run);
 

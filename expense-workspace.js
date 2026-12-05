@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
-export async function withExpenseWorkspace({ storage, workspace, published, evidence, receiptImage }, run) {
-  const prefix = workspace.key('expense-workspaces/' + randomUUID());
+export async function withExpenseWorkspace({ storage, published, evidence, receiptImage }, run) {
+  const prefix = 'expense-workspaces/' + randomUUID();
   const records = [
     ...published.map((policy) => ({
       id: policy.id,
@@ -39,7 +39,7 @@ export async function withExpenseWorkspace({ storage, workspace, published, evid
       if (failure) throw failure.reason;
     }
     if (receiptImage) await storage.writeBytes(receiptPath, receiptImage);
-    return await run([{ disk: storage.diskId, path: '/context', subdirectory: prefix, readOnly: true }]);
+    return await run([storage.reviewMount(prefix)]);
   } finally {
     try {
       await storage.removeMany([...writes.map(([name]) => name), ...(receiptImage ? [receiptPath] : [])]);
