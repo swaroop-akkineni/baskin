@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -22,6 +22,22 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
     { id: randomUUID(), username: 'bobby', role: 'submitter', name: 'Bobby' },
   ];
   await writeFile(join(data, 'users.json'), JSON.stringify(accounts.map((item) => ({ ...item, ...passwords }))));
+  const legacyKey = 'old-request';
+  const legacyId = createHash('sha256').update(JSON.stringify(['manual', legacyKey])).digest('hex').slice(0, 32);
+  const legacyExpense = {
+    merchant: 'Legacy Bistro', currency: 'USD', amountMinor: 900,
+    memo: '', receiptText: '', department: '', employeeReference: 'legacy-reference', categoryHint: '',
+  };
+  const expenseDir = join(data, 'orgs', 'demo', 'expenses');
+  const legacyPrivateNote = 'Reviewed with internal historical context.';
+  await mkdir(expenseDir, { recursive: true });
+  await writeFile(join(expenseDir, 'state.json'), JSON.stringify({
+    [legacyId]: { id: legacyId, source: { kind: 'manual' }, expense: legacyExpense,
+      report: { reason: legacyPrivateNote }, agentNote: { text: legacyPrivateNote },
+      status: 'declined', submittedAt: '2026-01-01T00:00:00.000Z' },
+  }));
+  const legacyOwners = join(data, 'legacy-owners.json');
+  await writeFile(legacyOwners, JSON.stringify([{ expenseId: legacyId, ownerId: accounts[1].id }]));
 
   const linkedTransaction = randomUUID();
   const unlinkedTransaction = randomUUID();
@@ -40,7 +56,7 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
     env: {
       PATH: process.env.PATH, PORT: '0', DATA_DIR: data, RAMP_WEBHOOK_SECRET: rampSecret,
       RAMP_ACCESS_TOKEN: 'fixture-token', RAMP_API_BASE_URL: 'http://127.0.0.1:' + ramp.address().port,
-      SESSION_SECURE: 'true',
+      SESSION_SECURE: 'true', BASKIN_LEGACY_EXPENSE_OWNERS_FILE: legacyOwners,
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -90,6 +106,9 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   await request(inbox, { status: 401 });
   const theme = await request('/theme.css');
   assert.match(theme.headers.get('content-type'), /^text\/css/);
+  const login = await (await request('/login')).text();
+  assert.match(login, /<form id="login-form" method="post"/);
+  assert.match(login, /<button[^>]*type="submit"[^>]*disabled/);
   assert.equal((await request('/expenses', { status: 303 })).headers.get('location'), '/login?next=%2Fexpenses');
   assert.equal((await request('/reimbursements/', { status: 303 })).headers.get('location'),
     '/login?next=%2Freimbursements%2F');
@@ -97,6 +116,26 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   const reviewer = await signIn('reviewer');
   const alice = await signIn('alice');
   const bobby = await signIn('bobby');
+  const { expenses: olderExpenses } = await (await request(inbox, { cookie: alice })).json();
+  const [olderExpense] = olderExpenses;
+  assert.equal(olderExpense.id, legacyId);
+  assert.equal(olderExpense.status, 'declined');
+  assert.match(olderExpense.justification.text, /contact a reviewer/i);
+  assert.equal(olderExpense.agentNote, undefined);
+  assert.equal(olderExpense.report, undefined);
+  const original = await (await request(inbox + '/' + legacyId, { cookie: reviewer })).json();
+  assert.equal(original.report.reason, legacyPrivateNote);
+  await request(inbox + '/' + legacyId, { cookie: bobby, status: 404 });
+  const replay = await (await request(inbox, {
+    cookie: alice, method: 'POST', status: 202, headers: { 'Idempotency-Key': legacyKey },
+    body: legacyExpense,
+  })).json();
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.expense.id, legacyId);
+  await request(inbox, {
+    cookie: alice, method: 'POST', status: 409, headers: { 'Idempotency-Key': legacyKey },
+    body: { ...legacyExpense, amountMinor: 901 },
+  });
   await request('/api/policies', { cookie: alice, status: 403 });
   await request('/api/policies', { cookie: alice, method: 'POST', body: {}, status: 403 });
   await request('/api/expenses', { cookie: alice, status: 403 });

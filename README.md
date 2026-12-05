@@ -45,6 +45,21 @@ defaults to `users.json` under `DATA_DIR` and can be changed with
 version control. Restarting the server signs out current sessions.
 
 Previously anonymous manual expenses remain visible to reviewers as unlinked.
+To restore a submitter’s access, verify the expense and its review details against
+trusted records. Back up expense review state, then create a JSON file mapping
+each verified expense ID to its submitter’s account ID. Use the IDs from
+`GET /api/expense-reviews` while signed in as a reviewer and from the account
+file. An example mapping is
+`[{"expenseId":"0123456789abcdef0123456789abcdef","ownerId":"123e4567-e89b-12d3-a456-426614174000"}]`.
+Keep the file outside version control and set `BASKIN_LEGACY_EXPENSE_OWNERS_FILE` to
+its path on the app server. With Docker Compose, place the file in the mounted
+data directory and use its path inside the container. At startup Baskin validates
+the entire file and saves the new links together. Once the app starts
+successfully, the setting can be removed. The stored links are used on later starts.
+Submitters see the status and amount for linked expenses. Original review
+details remain visible to reviewers. New expense reviews follow the usual
+submitter visibility rules.
+
 Submitters see their own agent notes, policy and receipt evidence, public sources,
 and the final justification. Internal finance and HR excerpts stay on the
 reviewer side. A human decision adds its own note and preserves the agent's

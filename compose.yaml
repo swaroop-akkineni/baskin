@@ -8,6 +8,7 @@ services:
       PORT: 3000
       DATA_DIR: /app/.data
       MONGODB_URI: mongodb://mongo:27017
+      BASKIN_LEGACY_EXPENSE_OWNERS_FILE: ${BASKIN_LEGACY_EXPENSE_OWNERS_FILE:-}
     ports:
       - "127.0.0.1:${PORT:-3000}:3000"
     volumes:

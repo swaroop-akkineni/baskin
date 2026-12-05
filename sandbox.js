@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { getAgentConfig } from './agent/config.js';
 
-export async function makeSandboxWorker({ kind, entry, instructionsPath, extraEnv = {} }) {
+export async function makeSandboxWorker({ kind, entry, instructionsPath, extraEnv = {} }, sandboxClient) {
   const key = process.env.MODEL_API_KEY || process.env.OPENAI_API_KEY;
   if (!key) throw new Error('Set MODEL_API_KEY for Archil validation.');
   const config = getAgentConfig();
@@ -15,7 +15,7 @@ export async function makeSandboxWorker({ kind, entry, instructionsPath, extraEn
     ...extraEnv,
   };
   const [{ createSandbox }, { build }, instructions] = await Promise.all([
-    import('disk'), import('esbuild'), readFile(instructionsPath),
+    sandboxClient ?? import('disk'), import('esbuild'), readFile(instructionsPath),
   ]);
   const bundle = await build({
     entryPoints: [fileURLToPath(entry)], bundle: true, platform: 'node',
@@ -57,14 +57,21 @@ export async function makeSandboxWorker({ kind, entry, instructionsPath, extraEn
       completed = true;
       return output;
     } finally {
+      const details = { kind, reviewId: input.reviewId, sandboxId: sandbox.id };
       try {
         await sandbox.stop();
-        await sandbox.delete();
-        console.log('[archil] sandbox deleted', { kind, reviewId: input.reviewId,
-          sandboxId: sandbox.id, completed, durationMs: Date.now() - started });
       } catch (error) {
-        console.error('[archil] sandbox cleanup failed', { kind, reviewId: input.reviewId,
-          sandboxId: sandbox.id, error: error.name, status: error.status ?? error.statusCode });
+        console.warn('[archil] sandbox stop failed', {
+          ...details, error: error?.name, status: error?.status ?? error?.statusCode,
+        });
+      }
+      try {
+        await sandbox.delete();
+        console.log('[archil] sandbox deleted', { ...details, completed, durationMs: Date.now() - started });
+      } catch (error) {
+        console.error('[archil] sandbox cleanup failed', {
+          ...details, error: error?.name, status: error?.status ?? error?.statusCode,
+        });
       }
     }
   };

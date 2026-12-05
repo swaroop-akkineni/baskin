@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { assessExpense, budgetConfig, bucketId, resolveBudget, supportedCurrency } from './expense-decision.js';
 import { makeSandboxWorker } from './sandbox.js';
 import { withExpenseWorkspace } from './expense-workspace.js';
 import { makeContextConnectors, normalizeCompany } from './expense-context.js';
-import { canReview } from './users.js';
+import { canReview, uuid } from './users.js';
 
 function reject(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -74,12 +75,47 @@ function currentJustification(entry) {
         text: entry.report?.reason || 'The available record has no review explanation.' });
 }
 
-export async function makeExpenses({ storage, org, serialize, getPolicies, getPolicyVersion, ramp, auth }) {
+async function assignLegacyOwners(entries, auth, path) {
+  const owners = JSON.parse(await readFile(path, 'utf8'));
+  if (!Array.isArray(owners)) {
+    throw new Error('The legacy expense owners file must contain an array of assignments.');
+  }
+
+  const seen = new Set();
+  const assignments = [];
+  for (const assignment of owners) {
+    const id = assignment?.expenseId;
+    const ownerId = assignment?.ownerId;
+    const entry = typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) ? entries[id] : null;
+    if (entry?.source?.kind !== 'manual' || !uuid(ownerId) || auth.getUser(ownerId)?.role !== 'submitter') {
+      throw new Error('The mapping must use an existing manual expense and submitter account.');
+    }
+    if (seen.has(id)) {
+      throw new Error('Expense ' + id + ' appears more than once in the legacy owners file.');
+    }
+    seen.add(id);
+    if (entry.ownerId && entry.ownerId !== ownerId) {
+      throw new Error('Expense ' + id + ' already belongs to another submitter.');
+    }
+    if (!entry.ownerId) assignments.push([id, { ...entry, ownerId, legacyReview: true }]);
+  }
+  return assignments.length ? { ...entries, ...Object.fromEntries(assignments) } : entries;
+}
+
+export async function makeExpenses({
+  storage, org, serialize, getPolicies, getPolicyVersion, ramp, auth,
+  legacyOwnersFile = process.env.BASKIN_LEGACY_EXPENSE_OWNERS_FILE,
+}) {
   const root = 'orgs/' + org + '/';
   const stateKey = root + 'expenses/state.json';
   const budgets = budgetConfig(process.env.EXPENSE_BUDGETS_JSON, storage.mode);
   const lookupContext = makeContextConnectors();
   let entries = await storage.read(stateKey) || {};
+  if (legacyOwnersFile) {
+    const migrated = await assignLegacyOwners(entries, auth, legacyOwnersFile);
+    if (migrated !== entries) await storage.write(stateKey, migrated);
+    entries = migrated;
+  }
   let queue = Promise.resolve();
   const jobs = new Set();
   const ownerOf = (entry) => entry.ownerId || (entry.source.kind === 'ramp' ?
@@ -87,21 +123,26 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
   const canSee = (entry, user) => entry && (canReview(user) || ownerOf(entry) === user.id);
   function view(entry, user) {
     const owner = ownerOf(entry);
-    const justification = currentJustification(entry);
-    if (canReview(user)) return { ...entry, justification, submittedBy: owner ? auth.getUser(owner)?.name || null : null };
+    const reviewer = canReview(user);
+    const legacyReview = entry.legacyReview && !reviewer;
+    const justification = legacyReview && entry.status !== 'queued' ?
+      { by: 'system', text: 'Contact a reviewer for the original review details for this expense.' } :
+      currentJustification(entry);
+    if (reviewer) return { ...entry, justification, submittedBy: owner ? auth.getUser(owner)?.name || null : null };
     const { id, status, approvedMinor, submittedAt, reviewedAt, expense, report, agentNote } = entry;
     return {
-      id, status, approvedMinor, submittedAt, reviewedAt, justification, agentNote,
+      id, status, approvedMinor, submittedAt, reviewedAt, justification,
+      agentNote: legacyReview ? undefined : agentNote,
       source: { kind: entry.source.kind },
       expense: expense && {
         merchant: expense.merchant, amountMinor: expense.amountMinor, currency: expense.currency,
         memo: expense.memo, receiptText: expense.receiptText,
       },
-      report: report && {
+      report: !legacyReview && report ? {
         category: report.category, tags: report.tags,
         policies: report.policies?.map(({ title, quote }) => ({ title, quote })),
         citations: report.citations?.filter(({ system, url }) => system === 'expense' || !!url),
-      },
+      } : undefined,
     };
   }
   const run = storage.mode === 'local' ? demoExpenseReview : await makeSandboxWorker({
@@ -135,6 +176,7 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
     let agentNote;
     try {
       if (entry.source.kind === 'ramp') expense = await ramp.fetchExpense(entry.source);
+      else expense = { ...expense, employeeReference: entry.ownerId ? auth.employeeReference(entry.ownerId) : '' };
       if (expense.nonExpense || !(expense.amountMinor > 0) || !supportedCurrency(expense.currency)) {
         report = { decision: 'escalate', reason: 'Verify the settlement amount, currency, or refund before deciding.' };
       } else {
@@ -196,19 +238,25 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
           retryable = true;
         }
       }
-      await save({
+      const completed = {
         ...entry, ...approved, expense, report, policyVersion, contextStatus, status, retryable, justification, agentNote,
         ownerId,
         reviewedAt: new Date().toISOString(),
-      });
+      };
+      delete completed.legacyReview;
+      await save(completed);
     });
   }
 
-  async function submit(id, source, expense, ownerId = null) {
+  async function submit(id, source, expense, ownerId = null, legacyId = null) {
     return serialize(async () => {
-      const existing = entries[id];
+      const legacy = legacyId && entries[legacyId];
+      const existing = entries[id] ?? (legacy?.source?.kind === 'manual' && legacy.ownerId === ownerId ? legacy : null);
       if (existing) {
-        if (source.kind === 'manual' && JSON.stringify(expense) !== JSON.stringify(existing.expense)) {
+        // Legacy requests carried a client-supplied employee reference.
+        const previous = existing === legacy ?
+          { ...existing.expense, employeeReference: expense.employeeReference } : existing.expense;
+        if (source.kind === 'manual' && JSON.stringify(expense) !== JSON.stringify(previous)) {
           reject(409, 'The idempotency key belongs to a different expense.');
         }
         if (existing.status === 'queued') schedule(existing);
@@ -245,8 +293,9 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
     },
     async submitManual(input, idempotencyKey, user) {
       if (idempotencyKey && !/^[\w-]{1,128}$/.test(idempotencyKey)) reject(400, 'Invalid idempotency key.');
+      const legacyId = idempotencyKey ? expenseId(['manual', idempotencyKey]) : null;
       const result = await submit(idempotencyKey ? expenseId(['manual', user.id, idempotencyKey]) : expenseId([randomUUID()]),
-        { kind: 'manual' }, manualExpense(input, auth.employeeReference(user.id)), user.id);
+        { kind: 'manual' }, manualExpense(input, auth.employeeReference(user.id)), user.id, legacyId);
       return { ...result, expense: view(result.expense, user) };
     },
     submitRamp(source) {
