@@ -10,12 +10,23 @@ const fileSummary = byId('file-summary');
 const fileName = byId('file-name');
 const removeFile = byId('remove-file');
 const receiptStatus = byId('receipt-status');
+const extractionDisclosure = byId('extraction-disclosure');
+const extractionStatus = byId('extraction-status');
+const retryExtraction = byId('retry-extraction');
 const placeholder = byId('preview-placeholder');
 const receiptImage = byId('receipt-image');
 const previewDetails = byId('preview-details');
 const previewName = byId('preview-name');
 const previewSize = byId('preview-size');
 const amountInput = byId('amount');
+const receiptFields = byId('receipt-fields');
+const detailInputs = {
+  merchant: byId('merchant'),
+  purchase_date: byId('purchase-date'),
+  posted_date: byId('posted-date'),
+  purchaser: byId('purchaser'),
+  merchant_address: byId('merchant-address'),
+};
 const categories = byId('categories');
 const submitButton = byId('submit-expense');
 const submitLabel = byId('submit-label');
@@ -23,6 +34,8 @@ const confirmation = byId('confirmation');
 const confirmationId = byId('confirmation-id');
 const confirmationCategory = byId('confirmation-category');
 const confirmationAmount = byId('confirmation-amount');
+const confirmationMerchant = byId('confirmation-merchant');
+const confirmationMerchantRow = byId('confirmation-merchant-row');
 const newExpense = byId('new-expense');
 const expensesEmpty = byId('expenses-empty');
 const expensesTable = byId('expenses-table-wrap');
@@ -37,6 +50,7 @@ const retryExpenses = byId('retry-expenses');
 const defaultSubmitLabel = submitLabel.textContent;
 const categoryLabels = { wellness: 'Wellness', gym: 'Gym', education: 'Education' };
 const expensesUrl = '/api/expenses';
+const extractionUrl = expensesUrl + '/extract';
 const maxSavedExpenses = 50;
 const historyKey = 'baskin.reimbursement.expenses.v1';
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -51,6 +65,10 @@ const imageSignatures = new Map([
 
 let receipt = null;
 let selectionVersion = 0;
+let extractionRequest = null;
+let editVersion = 0;
+const lastEdits = new Map();
+const autofilled = new Set();
 let isChecking = false;
 let isSubmitting = false;
 let errorField = null;
@@ -91,7 +109,8 @@ function readExpense(record, demo = false) {
 
   const amount = record.currency === currency && validCents(amount_cents) ? amount_cents : null;
   if (!demo && amount_cents !== undefined && amount === null) return null;
-  return { id, category, status, submitted_at, amount_cents: amount, demo };
+  const merchant = typeof record.merchant === 'string' ? record.merchant.trim() : '';
+  return { id, category, status, submitted_at, amount_cents: amount, merchant, demo };
 }
 
 function loadDemoExpenses() {
@@ -111,6 +130,13 @@ function expenseRow(expense) {
   const row = document.createElement('tr');
   const heading = document.createElement('th');
   heading.scope = 'row';
+
+  if (expense.merchant) {
+    const merchant = document.createElement('div');
+    merchant.className = 'expense-merchant';
+    merchant.textContent = expense.merchant;
+    heading.append(merchant);
+  }
 
   const category = document.createElement('div');
   category.className = 'expense-category';
@@ -207,12 +233,106 @@ function announce(message) {
   if (receiptStatus) receiptStatus.textContent = message;
 }
 
+function showExtractionStatus(message, state = '', canRetry = false) {
+  extractionStatus.textContent = message;
+  extractionStatus.dataset.state = state;
+  retryExtraction.hidden = !canRetry;
+}
+
+async function loadExtractionSettings() {
+  let enabled = false;
+  try {
+    const response = await fetch(extractionUrl, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    enabled = response.ok && (await response.json()).enabled === true;
+  } catch {
+    // A settings failure keeps the form usable with manual entry.
+  }
+  extractionDisclosure.hidden = !enabled;
+  return enabled;
+}
+
+function stopExtraction() {
+  if (!extractionRequest) return;
+  extractionRequest.abort();
+  extractionRequest = null;
+  showExtractionStatus('');
+}
+
+function clearAutofilled() {
+  for (const input of autofilled) input.value = '';
+  autofilled.clear();
+}
+
+function fillSuggested(input, value, initialEditVersion) {
+  if (typeof value !== 'string' || !value.trim() || input.value.trim()
+    || (lastEdits.get(input) || 0) > initialEditVersion) return false;
+
+  const trimmed = value.trim();
+  input.value = input.maxLength > 0 ? trimmed.slice(0, input.maxLength) : trimmed;
+  if (!input.value) return false;
+  autofilled.add(input);
+  return true;
+}
+
+function applySuggestions(details, initialEditVersion) {
+  let changed = 0;
+  for (const [field, input] of Object.entries(detailInputs)) {
+    if (fillSuggested(input, details[field], initialEditVersion)) changed++;
+  }
+
+  const cents = details.amount_cents;
+  const reportedCurrency = details.currency;
+  if (validCents(cents) && /^[A-Z]{3}$/.test(reportedCurrency) && reportedCurrency !== currency) {
+    showExtractionStatus(`This receipt shows ${reportedCurrency}. Review the details and enter the USD amount.`, 'notice');
+    return;
+  }
+
+  if (validCents(cents) && (reportedCurrency === currency || reportedCurrency === null)) {
+    const fractional = cents % 100;
+    const value = `${(cents - fractional) / 100}.${String(fractional).padStart(2, '0')}`;
+    if (fillSuggested(amountInput, value, initialEditVersion)) {
+      changed++;
+      if (errorField === 'amount') setError();
+      if (reportedCurrency === null) {
+        showExtractionStatus('Review the suggested details and verify the amount is in USD.', 'notice');
+        return;
+      }
+    }
+  }
+
+  showExtractionStatus(changed
+    ? 'Review the suggested details before submitting.'
+    : 'No suggestions were added. You can complete the details manually.');
+}
+
+async function extractDetails(file, version, initialEditVersion) {
+  if (!await extractionReady || version !== selectionVersion || isSubmitting || form.hidden) return;
+  const controller = new AbortController();
+  extractionRequest = controller;
+  showExtractionStatus('Reading receipt…');
+  try {
+    const data = new FormData();
+    data.append('receipt', file);
+    const response = await fetch(extractionUrl, { method: 'POST', body: data, signal: controller.signal });
+    const body = response.ok ? await response.json() : null;
+    if (controller.signal.aborted || version !== selectionVersion) return;
+    if (!body?.details || typeof body.details !== 'object' || Array.isArray(body.details)) throw new Error();
+    applySuggestions(body.details, initialEditVersion);
+  } catch {
+    if (!controller.signal.aborted && version === selectionVersion) {
+      showExtractionStatus('Could not read the receipt automatically. You can enter the details manually.', 'notice', true);
+    }
+  } finally {
+    if (extractionRequest === controller) extractionRequest = null;
+  }
+}
+
 function updateControls() {
   submitButton.disabled = isChecking || isSubmitting;
   chooseFile.disabled = isSubmitting;
   useSample.disabled = isChecking || isSubmitting;
   removeFile.disabled = isSubmitting;
-  amountInput.disabled = isSubmitting;
+  receiptFields.disabled = isSubmitting;
   categories.disabled = isSubmitting;
   submitLabel.textContent = isSubmitting ? 'Submitting…' : defaultSubmitLabel;
   form.setAttribute('aria-busy', String(isSubmitting));
@@ -269,6 +389,9 @@ async function checkReceipt(file) {
 
 async function selectReceipt(loadFile, { sample = false } = {}) {
   const version = ++selectionVersion;
+  const initialEditVersion = editVersion;
+  stopExtraction();
+  showExtractionStatus('');
   isChecking = true;
   setError();
   announce(sample ? 'Loading sample receipt.' : 'Checking receipt.');
@@ -282,13 +405,15 @@ async function selectReceipt(loadFile, { sample = false } = {}) {
     }
 
     if (receipt) URL.revokeObjectURL(receipt.url);
+    clearAutofilled();
     receipt = next;
     renderReceipt();
 
     if (sample && !form.querySelector('input[name="category"]:checked')) {
       form.querySelector('input[name="category"][value="gym"]').checked = true;
     }
-    announce(`${receipt.file.name} ready to submit.`);
+    announce(`${receipt.file.name} selected.`);
+    extractDetails(receipt.file, version, initialEditVersion);
   } catch (error) {
     if (version !== selectionVersion) return;
     setError(error.message);
@@ -303,6 +428,9 @@ async function selectReceipt(loadFile, { sample = false } = {}) {
 
 function clearReceipt() {
   selectionVersion++;
+  stopExtraction();
+  showExtractionStatus('');
+  clearAutofilled();
   isChecking = false;
   if (receipt) URL.revokeObjectURL(receipt.url);
   receipt = null;
@@ -327,6 +455,10 @@ async function submitExpense(file, category, amountCents) {
   data.append('category', category);
   data.append('amount_cents', String(amountCents));
   data.append('currency', currency);
+  for (const [field, input] of Object.entries(detailInputs)) {
+    const value = input.value.trim();
+    if (value) data.append(field, value);
+  }
   const failureMessage = 'Could not confirm the expense. Check your expenses before trying again.';
   const body = await expenseApi({ method: 'POST', body: data }, failureMessage);
   const expense = readExpense(body);
@@ -379,9 +511,13 @@ categories.addEventListener('change', () => {
   if (errorField === 'category') setError();
 });
 
-amountInput.addEventListener('input', () => {
-  if (errorField === 'amount') setError();
-});
+for (const input of [amountInput, ...Object.values(detailInputs)]) {
+  input.addEventListener('input', () => {
+    lastEdits.set(input, ++editVersion);
+    autofilled.delete(input);
+    if (errorField === input.name) setError();
+  });
+}
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -409,6 +545,15 @@ form.addEventListener('submit', async (event) => {
     return;
   }
 
+  const incompleteDate = [detailInputs.purchase_date, detailInputs.posted_date]
+    .find((input) => input.validity.badInput);
+  if (incompleteDate) {
+    setError('Enter a complete date or leave it blank.', incompleteDate.name);
+    incompleteDate.focus();
+    return;
+  }
+
+  stopExtraction();
   isSubmitting = true;
   updateControls();
   try {
@@ -419,6 +564,8 @@ form.addEventListener('submit', async (event) => {
     confirmationId.textContent = result.id;
     confirmationCategory.textContent = categoryLabels[result.category];
     confirmationAmount.textContent = formatAmount(result.amount_cents);
+    confirmationMerchant.textContent = result.merchant;
+    confirmationMerchantRow.hidden = !result.merchant;
     form.hidden = true;
     confirmation.hidden = false;
     confirmation.tabIndex = -1;
@@ -442,4 +589,8 @@ newExpense.addEventListener('click', () => {
 });
 
 retryExpenses.addEventListener('click', refreshExpenses);
+retryExtraction.addEventListener('click', () => {
+  if (receipt && !extractionRequest) extractDetails(receipt.file, selectionVersion, editVersion);
+});
+const extractionReady = loadExtractionSettings();
 refreshExpenses();

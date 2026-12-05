@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f7f1">
+  <meta name="theme-color" content="#fff9f2">
   <title>Baskin – Reimbursements</title>
+  <link rel="icon" href="/brand.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="/navigation.css">
   <script src="./app.js" defer></script>
@@ -12,34 +13,42 @@
 <body>
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="/"><span class="site-mark" aria-hidden="true">B</span>Baskin</a>
+      <a class="site-brand" href="/"><img src="/brand.svg" alt="" width="36" height="36"><span>Baskin<span class="brand-dot">.</span></span></a>
       <nav class="site-nav" aria-label="Main navigation">
         <a href="/">Policies</a>
         <a href="/reimbursements/" aria-current="page">Reimbursements</a>
       </nav>
+      <span class="site-edition">Finance studio</span>
     </div>
   </header>
 
   <main class="shell">
-    <div class="intro">
-      <div>
-        <h1>Submit an expense</h1>
-        <p>Upload a receipt, enter the amount, and choose a category.</p>
+    <section class="studio-hero" aria-labelledby="hero-heading">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="edition-dot"></span>Baskin finance studio <span class="eyebrow-rule"></span> No. 02</p>
+        <h1 id="hero-heading">Expenses,<br><em>served fresh.</em></h1>
+        <p class="hero-description">Upload a receipt, check the details, and send your expense to the reimbursement desk.</p>
+        <div class="hero-actions">
+          <a class="hero-primary" href="#expense-entry">Add a receipt <span aria-hidden="true">↗</span></a>
+          <a class="hero-link" href="#expenses-heading">Your expenses <span aria-hidden="true">→</span></a>
+        </div>
       </div>
-      <a class="text-button" href="#expenses-heading">Your expenses <span aria-hidden="true">↓</span></a>
-    </div>
+      <div class="hero-art" aria-hidden="true"><img src="/sundae.svg" alt="" width="570" height="330"></div>
+    </section>
 
+    <div class="desk-heading"><div><p class="kicker">The workspace</p><h2>Reimbursement desk</h2></div></div>
     <div class="workspace">
-      <section class="panel expense-panel" aria-label="Expense submission">
+      <section class="panel expense-panel" id="expense-entry" aria-label="Expense submission" tabindex="-1">
         <form id="expense-form" novalidate>
           <div class="receipt-field">
             <div class="field-heading">
-              <h2>Receipt</h2>
+              <h2><span class="panel-number" aria-hidden="true">01</span>Add your receipt</h2>
               <button id="use-sample" class="text-button" type="button">Use sample receipt <span aria-hidden="true">↗</span></button>
             </div>
+            <p id="extraction-disclosure" class="receipt-disclosure">When autofill is available, Google Gemini reads the selected image to suggest receipt details.</p>
             <input id="receipt" type="file" accept="image/png,image/jpeg" hidden aria-label="Receipt image">
             <div id="drop-area" class="drop-area">
-              <span class="upload-icon" aria-hidden="true">↑</span>
+              <svg class="upload-icon" aria-hidden="true" viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4M12 4v11m-5-6 5-5 5 5"/></svg>
               <div>
                 <div class="drop-title">Drag your receipt here</div>
                 <div class="drop-hint">PNG or JPEG up to 5 MiB</div>
@@ -54,16 +63,43 @@
               </div>
             </div>
             <span id="receipt-status" class="sr-only" aria-live="polite"></span>
+            <p id="extraction-status" class="extraction-status" role="status"></p>
+            <button id="retry-extraction" class="text-button" type="button" hidden>Retry autofill</button>
           </div>
 
-          <div class="amount-field">
-            <label for="amount">Amount</label>
-            <div class="amount-control">
-              <span aria-hidden="true">$</span>
-              <input id="amount" name="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-describedby="amount-currency" required>
-              <span id="amount-currency">USD</span>
+          <fieldset id="receipt-fields">
+            <legend>Receipt details</legend>
+            <div class="receipt-fields-grid">
+              <div class="receipt-input">
+                <label for="merchant">Merchant</label>
+                <input id="merchant" name="merchant" type="text" maxlength="160">
+              </div>
+              <div class="receipt-input">
+                <label for="amount">Amount</label>
+                <div class="amount-control">
+                  <span aria-hidden="true">$</span>
+                  <input id="amount" name="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-describedby="amount-currency" required>
+                  <span id="amount-currency">USD</span>
+                </div>
+              </div>
+              <div class="receipt-input">
+                <label for="purchase-date">Purchase date</label>
+                <input id="purchase-date" name="purchase_date" type="date">
+              </div>
+              <div class="receipt-input">
+                <label for="posted-date">Posted date</label>
+                <input id="posted-date" name="posted_date" type="date">
+              </div>
+              <div class="receipt-input">
+                <label for="purchaser">Purchaser</label>
+                <input id="purchaser" name="purchaser" type="text" maxlength="160">
+              </div>
+              <div class="receipt-input receipt-input-wide">
+                <label for="merchant-address">Merchant address</label>
+                <input id="merchant-address" name="merchant_address" type="text" maxlength="320">
+              </div>
             </div>
-          </div>
+          </fieldset>
 
           <fieldset id="categories">
             <legend>Category</legend>
@@ -88,7 +124,7 @@
 
           <p id="form-error" class="form-error" role="alert" hidden></p>
           <div class="form-footer">
-            <span>Your receipt is uploaded when you submit.</span>
+            <span>Your receipt and reviewed details are saved when you submit.</span>
             <button id="submit-expense" class="primary" type="submit">
               <span id="submit-label">Submit expense</span><span aria-hidden="true">→</span>
             </button>
@@ -100,6 +136,7 @@
           <h2>Expense submitted</h2>
           <p>Your receipt and expense details were saved.</p>
           <dl>
+            <div id="confirmation-merchant-row" hidden><dt>Merchant</dt><dd id="confirmation-merchant"></dd></div>
             <div><dt>Amount</dt><dd id="confirmation-amount"></dd></div>
             <div><dt>Category</dt><dd id="confirmation-category"></dd></div>
             <div><dt>Expense ID</dt><dd id="confirmation-id"></dd></div>
@@ -112,13 +149,13 @@
       </section>
 
       <section class="panel preview-panel" aria-labelledby="preview-heading">
-        <h2 id="preview-heading" tabindex="-1">Receipt preview</h2>
+        <h2 id="preview-heading" tabindex="-1"><span class="panel-number" aria-hidden="true">02</span>Receipt preview</h2>
         <div id="preview-stage" class="preview-stage">
           <div id="preview-placeholder" class="preview-placeholder">
             <div class="paper-stack" aria-hidden="true">
               <div class="paper-back"></div>
               <div class="paper-front">
-                <i class="paper-logo"></i>
+                <b class="paper-logo">Baskin.</b>
                 <i class="paper-line"></i>
                 <i class="paper-line short"></i>
                 <i class="paper-rule"></i>
@@ -140,7 +177,7 @@
 
     <section class="panel history" aria-labelledby="expenses-heading">
       <div class="history-heading">
-        <h2 id="expenses-heading" tabindex="-1">Your expenses</h2>
+        <h2 id="expenses-heading" tabindex="-1"><span class="panel-number" aria-hidden="true">03</span>Your expenses</h2>
         <span id="expenses-count" hidden></span>
       </div>
       <p id="expenses-loading" class="history-message" role="status" hidden>Loading expenses…</p>

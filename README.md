@@ -29,6 +29,8 @@ Select **Reimbursements** in the app header or open [the reimbursement form](htt
 
 The [frontend launcher](reimbusement-mock-server/frontend/README.md) can start the app on the original preview port, `4173`. Older browser-only entries appear with a **Demo only** label on the origin where they were created and stay in that browser.
 
+Set the server-side `GEMINI_API_KEY` to enable editable receipt autofill. The [frontend guide](reimbusement-mock-server/frontend/README.md#receipt-autofill) lists the extraction fields and setup.
+
 ### Submit an expense through the API
 
 Send a multipart request with a PNG or JPEG receipt up to 5 MiB and 24 megapixels. The categories are `wellness`, `gym`, and `education`. To supply an amount, use a positive integer in `amount_cents` and optionally include `currency=USD`.

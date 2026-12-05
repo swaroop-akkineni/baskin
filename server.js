@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { MongoClient } from 'mongodb';
 import { makeExpenseRoutes } from './expenses.js';
+import { makeReceiptExtractor } from './receipt-extraction.js';
 import { makeReviewer } from './review.js';
 import { makeStorage } from './storage.js';
 
@@ -15,7 +16,11 @@ const mongo = new MongoClient(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27
   writeConcern: { w: 'majority' },
 });
 const expenseDb = mongo.db(process.env.MONGODB_DATABASE || 'reimbursement_mock');
-const handleExpense = makeExpenseRoutes(expenseDb.collection('expenses'), () => expenseDb.command({ ping: 1 }));
+const extractReceipt = makeReceiptExtractor({
+  apiKey: process.env.GEMINI_API_KEY,
+  model: process.env.GEMINI_MODEL?.trim() || undefined,
+});
+const handleExpense = makeExpenseRoutes(expenseDb.collection('expenses'), () => expenseDb.command({ ping: 1 }), extractReceipt);
 const org = process.env.POLICY_ORG || 'demo';
 if (!/^[a-z0-9_-]+$/i.test(org)) throw new Error('Invalid POLICY_ORG');
 const root = 'orgs/' + org + '/policies/';
@@ -206,6 +211,8 @@ const assets = new Map(await Promise.all([
   ['/app.js', './public/app.js', 'text/javascript'],
   ['/style.css', './public/style.css', 'text/css'],
   ['/navigation.css', './public/navigation.css', 'text/css'],
+  ['/brand.svg', './public/brand.svg', 'image/svg+xml'],
+  ['/sundae.svg', './public/sundae.svg', 'image/svg+xml'],
   ['/reimbursements/', './reimbusement-mock-server/frontend/index.html', 'text/html'],
   ['/reimbursements/app.js', './reimbusement-mock-server/frontend/app.js', 'text/javascript'],
   ['/reimbursements/styles.css', './reimbusement-mock-server/frontend/styles.css', 'text/css'],

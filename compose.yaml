@@ -8,6 +8,8 @@ services:
       PORT: 3000
       DATA_DIR: /app/.data
       MONGODB_URI: mongodb://mongo:27017
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-4-hydrogen}"
     ports:
       - "127.0.0.1:${PORT:-3000}:3000"
     volumes:

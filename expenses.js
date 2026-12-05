@@ -8,6 +8,13 @@ const maxReceiptBytes = 5 * 1024 * 1024;
 const maxPixels = 24_000_000;
 const maxBodyBytes = maxReceiptBytes + 64 * 1024;
 const metadataFields = { 'receipt.data': 0 };
+const reviewedFields = {
+  merchant: { label: 'Merchant', maxLength: 160 },
+  purchaser: { label: 'Purchaser', maxLength: 160 },
+  merchant_address: { label: 'Merchant address', maxLength: 320 },
+  purchase_date: { label: 'Purchase date' },
+  posted_date: { label: 'Posted date' },
+};
 
 class ExpenseError extends Error {
   constructor(status, code, message) {
@@ -32,7 +39,7 @@ function unsupportedImage() {
 async function readForm(req) {
   const contentType = req.headers['content-type'] ?? '';
   if (!/^multipart\/form-data(?:\s*;|$)/i.test(contentType)) {
-    fail(415, 'unsupported_media_type', 'Send a multipart form with a receipt and category.');
+    fail(415, 'unsupported_media_type', 'Send a multipart form with a receipt.');
   }
   if (Number(req.headers['content-length']) > maxBodyBytes) tooLarge();
   let size = 0;
@@ -66,6 +73,34 @@ function expenseAmount(form) {
     fail(400, 'invalid_amount', 'Enter the amount as a positive integer number of cents.');
   }
   return { amount_cents: Number(amount), currency: 'USD' };
+}
+
+function isCalendarDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function readReviewedDetails(form) {
+  const reviewed = {};
+  for (const [field, { label, maxLength }] of Object.entries(reviewedFields)) {
+    const values = form.getAll(field);
+    if (!values.length) continue;
+    const [raw] = values;
+    if (values.length !== 1 || typeof raw !== 'string') {
+      fail(400, 'invalid_' + field, label + ' must be a single text value.');
+    }
+    const value = raw.trim();
+    if (!value) continue;
+    if (maxLength && value.length > maxLength) {
+      fail(400, 'invalid_' + field, label + ' must be ' + maxLength + ' characters or fewer.');
+    }
+    if (!maxLength && !isCalendarDate(value)) {
+      fail(400, 'invalid_' + field, label + ' must be a valid date in YYYY-MM-DD format.');
+    }
+    reviewed[field] = value;
+  }
+  return reviewed;
 }
 
 async function readReceipt(form) {
@@ -105,14 +140,33 @@ async function readReceipt(form) {
   return { content_type: contentType, size_bytes: data.length, data };
 }
 
+async function extractDetails(extractReceipt, receipt) {
+  try {
+    return await extractReceipt(receipt);
+  } catch (error) {
+    if (error?.status === 429) {
+      fail(429, 'extraction_rate_limited', 'Receipt reading is busy. Try again or enter details manually.');
+    }
+    if (error?.status === 504) {
+      fail(504, 'extraction_timeout', 'Receipt reading timed out. Try again or enter details manually.');
+    }
+    fail(502, 'extraction_failed', 'Could not read the receipt. Try again or enter details manually.');
+  }
+}
+
 function metadata(expense) {
   const { _id, category, status, submitted_at, amount_cents, currency, receipt } = expense;
+  const reviewed = {};
+  for (const field of Object.keys(reviewedFields)) {
+    if (expense[field] !== undefined) reviewed[field] = expense[field];
+  }
   return {
     id: _id.toHexString(),
     category,
     status,
     submitted_at: submitted_at.toISOString(),
     ...(amount_cents === undefined ? {} : { amount_cents, currency }),
+    ...reviewed,
     receipt: { content_type: receipt.content_type, size_bytes: receipt.size_bytes },
   };
 }
@@ -131,19 +185,34 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-export function makeExpenseRoutes(collection, ping) {
+export function makeExpenseRoutes(collection, ping, extractReceipt = null) {
   return async (req, res, path) => {
     const match = /^\/api\/expenses\/([^/]+)$/.exec(path);
     const health = req.method === 'GET' && path === '/healthz';
+    const extraction = path === base + '/extract' && ['GET', 'POST'].includes(req.method);
     const create = req.method === 'POST' && path === base;
     const list = req.method === 'GET' && path === base;
     const lookup = req.method === 'GET' && match;
-    if (!health && !create && !list && !lookup) return false;
+    if (!health && !extraction && !create && !list && !lookup) return false;
 
     try {
       if (health) {
         await database(ping);
         json(res, 200, { status: 'ok' });
+      } else if (extraction) {
+        if (req.method === 'GET') {
+          json(res, 200, { enabled: Boolean(extractReceipt) });
+        } else {
+          if (!extractReceipt) {
+            fail(503, 'extraction_unavailable', 'Receipt reading is unavailable. You can enter details manually.');
+          }
+          const form = await readForm(req);
+          if ([...form.keys()].some((key) => key !== 'receipt')) {
+            fail(400, 'invalid_request', 'Send only the receipt image for extraction.');
+          }
+          const receipt = await readReceipt(form);
+          json(res, 200, { details: await extractDetails(extractReceipt, receipt) });
+        }
       } else if (create) {
         const form = await readForm(req);
         const category = form.getAll('category');
@@ -151,6 +220,7 @@ export function makeExpenseRoutes(collection, ping) {
           fail(400, 'invalid_category', 'Choose wellness, gym, or education.');
         }
         const amount = expenseAmount(form);
+        const reviewed = readReviewedDetails(form);
         const receipt = await readReceipt(form);
         const expense = {
           _id: new ObjectId(),
@@ -158,6 +228,7 @@ export function makeExpenseRoutes(collection, ping) {
           status: 'submitted',
           submitted_at: new Date(),
           ...amount,
+          ...reviewed,
           receipt,
         };
         await database(() => collection.insertOne(expense));

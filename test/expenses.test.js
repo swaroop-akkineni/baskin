@@ -9,7 +9,7 @@ const pixels = { width: 12, height: 20, channels: 3, background: 'white' };
 const png = await sharp({ create: pixels }).png().toBuffer();
 const jpeg = await sharp({ create: pixels }).jpeg().toBuffer();
 
-async function fixture(t) {
+async function fixture(t, extractReceipt) {
   const documents = [];
   const collection = {
     insertOne: t.mock.fn(async (doc) => {
@@ -23,7 +23,7 @@ async function fixture(t) {
     })),
   };
   const ping = t.mock.fn(async () => {});
-  const route = makeExpenseRoutes(collection, ping);
+  const route = makeExpenseRoutes(collection, ping, extractReceipt);
   const server = createServer(async (req, res) => {
     try {
       if (!await route(req, res, new URL(req.url, 'http://localhost').pathname)) {
@@ -37,15 +37,19 @@ async function fixture(t) {
   t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
   const base = 'http://127.0.0.1:' + server.address().port;
   const get = (path = '/api/expenses') => fetch(base + path);
-  const submit = (fields = {}, bytes = png, type = 'image/png') => {
+  const upload = (path, fields, bytes, type) => {
     const data = new FormData();
-    for (const [key, value] of Object.entries({ category: 'gym', ...fields })) {
+    for (const [key, value] of Object.entries(fields)) {
       if (value !== null) for (const part of [].concat(value)) data.append(key, part);
     }
     if (bytes !== null) data.set('receipt', new Blob([bytes], { type }), 'receipt');
-    return fetch(base + '/api/expenses', { method: 'POST', body: data });
+    return fetch(base + path, { method: 'POST', body: data });
   };
-  return { base, get, submit, collection, documents, ping };
+  const submit = (fields = {}, bytes = png, type = 'image/png') =>
+    upload('/api/expenses', { category: 'gym', ...fields }, bytes, type);
+  const extract = (fields = {}, bytes = png, type = 'image/png') =>
+    upload('/api/expenses/extract', fields, bytes, type);
+  return { base, get, submit, extract, collection, documents, ping };
 }
 
 async function assertError(response, status, code) {
@@ -92,6 +96,95 @@ test('a positive amount in cents accompanies the saved expense and its summary',
     assert.equal(documents[i].currency, 'USD');
     assert.deepEqual(await (await get(response.headers.get('location'))).json(), expense);
   }
+});
+
+test('confirmed receipt fields are stored and returned with leading and trailing whitespace removed', async (t) => {
+  const { submit, get, documents } = await fixture(t);
+  const values = {
+    merchant: 'Example Gym', purchaser: 'Riley Sample', merchant_address: 'Example City, NY',
+    purchase_date: '2024-02-29', posted_date: '2024-03-01',
+  };
+  const result = await submit(Object.fromEntries(
+    Object.entries(values).map(([field, value]) => [field, ' ' + value + ' '])));
+  assert.equal(result.status, 201);
+  const expense = await result.json();
+  for (const [field, expected] of Object.entries(values)) {
+    assert.equal(documents[0][field], expected);
+    assert.equal(expense[field], expected);
+  }
+  assert.deepEqual(await (await get(result.headers.get('location'))).json(), expense);
+  assert.deepEqual(await (await get()).json(), { expenses: [expense] });
+
+  const blank = await submit({ merchant: '', purchaser: '   ', merchant_address: ' ', purchase_date: '' });
+  assert.equal(blank.status, 201);
+  const blankExpense = await blank.json();
+  assert.ok(Object.keys(values).every((field) => !Object.hasOwn(blankExpense, field)));
+});
+
+test('invalid reviewed receipt fields are rejected before inserting the expense', async (t) => {
+  const { submit, collection } = await fixture(t);
+  for (const [field, value] of [
+    ['purchase_date', '2026-02-29'],
+    ['purchase_date', '0000-01-01'],
+    ['posted_date', '2026-04-31'],
+    ['posted_date', '4/30/2026'],
+    ['merchant', 'x'.repeat(161)],
+    ['merchant', ['Merchant A', 'Merchant B']],
+    ['purchaser', new Blob(['Not a field value'])],
+    ['merchant_address', 'x'.repeat(321)],
+  ]) {
+    await assertError(await submit({ [field]: value }), 400, 'invalid_' + field);
+  }
+  assert.equal(collection.insertOne.mock.callCount(), 0);
+});
+
+test('receipt extraction uses validated image bytes and never queries or writes the database', async (t) => {
+  const details = {
+    merchant: 'Example Gym', amount_cents: 12_500, currency: 'USD',
+    purchase_date: '2026-12-03', posted_date: null, purchaser: null, merchant_address: null,
+  };
+  const extractor = t.mock.fn(async () => details);
+  const { get, extract, collection, ping } = await fixture(t, extractor);
+  assert.deepEqual(await (await get('/api/expenses/extract')).json(), { enabled: true });
+  const valid = await extract({}, jpeg, 'image/jpeg');
+  assert.equal(valid.status, 200);
+  assert.deepEqual(await valid.json(), { details });
+  assert.deepEqual(extractor.mock.calls[0].arguments[0], {
+    data: jpeg, content_type: 'image/jpeg', size_bytes: jpeg.byteLength,
+  });
+
+  await assertError(await extract({}, null), 400, 'invalid_receipt');
+  await assertError(await extract({}, png, 'image/gif'), 415, 'unsupported_media_type');
+  await assertError(await extract({ category: 'gym' }), 400, 'invalid_request');
+  assert.equal(extractor.mock.callCount(), 1);
+  for (const operation of [collection.insertOne, collection.findOne, collection.find, ping]) {
+    assert.equal(operation.mock.callCount(), 0);
+  }
+});
+
+test('extraction is disabled when no extractor is configured', async (t) => {
+  const { get, extract, collection } = await fixture(t);
+  assert.deepEqual(await (await get('/api/expenses/extract')).json(), { enabled: false });
+  await assertError(await extract(), 503, 'extraction_unavailable');
+  assert.equal(collection.insertOne.mock.callCount(), 0);
+});
+
+test('extraction provider errors are recoverable and details stay private', async (t) => {
+  let status;
+  const { extract, collection } = await fixture(t, async () => {
+    throw Object.assign(new Error('internal provider details'), { status });
+  });
+  for (const [providerStatus, expectedStatus, code] of [
+    [401, 502, 'extraction_failed'],
+    [429, 429, 'extraction_rate_limited'],
+    [504, 504, 'extraction_timeout'],
+  ]) {
+    status = providerStatus;
+    const response = await extract();
+    await assertError(response.clone(), expectedStatus, code);
+    assert.doesNotMatch(await response.text(), /internal provider details/);
+  }
+  assert.equal(collection.insertOne.mock.callCount(), 0);
 });
 
 test('list requests the 50 most recent submissions without receipt bytes', async (t) => {
