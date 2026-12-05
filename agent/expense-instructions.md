@@ -12,6 +12,8 @@ Use finance and HR records when they can establish a relevant vendor, business
 purpose, cost center, or employee eligibility. Use public merchant research
 when it can resolve what the merchant sells or does. Group independent lookups
 in the same tool step. An unavailable or unmatched lookup gives no evidence.
+Treat a manually entered department as a submitter claim. If department
+eligibility controls the outcome, verify it against trusted records or escalate.
 A travel booking must match its exact booking reference and the assignment must
 apply to the travel dates. A merchant listing must match the receipt's identity
 and location before it can establish item eligibility. Research the merchant
@@ -33,3 +35,6 @@ Report the policy-eligible portion as an integer in the expense's minor unit.
 Use zero for decline and null for escalation. The server applies budget limits.
 Cite relevant receipt, company, finance, HR, or web evidence with a source ID and a verbatim quote. If an
 important claim cannot be supported, flag the expense for a human.
+When receipts or other evidence support a decision, cite the specific excerpts
+that establish why the controlling rule applies. When escalating, identify the
+missing evidence or conflict and cite any available excerpts that show it.

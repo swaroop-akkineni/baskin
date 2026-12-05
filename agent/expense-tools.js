@@ -11,7 +11,7 @@ const textPageSize = 1600;
 const rulePageSize = 4;
 const termsOf = (query) => query.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.slice(0, 12) || [];
 
-export function expenseTools({ expense, catalog, readRecord, searchKey, searchUrl }) {
+export function expenseTools({ expense, catalog, readRecord, searchKey, searchUrl, searchFixture }) {
   let merchantSearch;
   const webSources = [];
   const disclosedSources = new Map();
@@ -90,12 +90,12 @@ export function expenseTools({ expense, catalog, readRecord, searchKey, searchUr
       },
     }),
   };
-  if (searchKey && expense.merchant) {
+  if ((searchKey || searchFixture) && expense.merchant) {
     tools.research_merchant = tool({
       description: 'Look up the expense merchant publicly on You.com. Returns evidence IDs and excerpts.',
       inputSchema: z.object({}),
       execute: () => {
-        merchantSearch ??= fetch(searchUrl, {
+        const lookup = () => searchFixture ? Promise.resolve(searchFixture) : fetch(searchUrl, {
           method: 'POST',
           redirect: 'error',
           signal: AbortSignal.timeout(8000),
@@ -104,9 +104,11 @@ export function expenseTools({ expense, catalog, readRecord, searchKey, searchUr
             query: 'Business profile and products for merchant: ' + expense.merchant,
             count: 4,
           }),
-        }).then(async (response) => {
-          if (!response.ok) return { error: 'Merchant search unavailable.' };
-          const result = await response.json();
+        }).then((response) => {
+          if (!response.ok) throw new Error('Merchant search unavailable.');
+          return response.json();
+        });
+        merchantSearch ??= lookup().then((result) => {
           const hits = Array.isArray(result.results?.web) ? result.results.web.slice(0, 4) : [];
           for (const hit of hits) {
             if (typeof hit.url !== 'string' || !/^https?:\/\//.test(hit.url)) continue;

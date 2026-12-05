@@ -14,6 +14,42 @@ Open [Policy Studio](http://127.0.0.1:3000). The expense API is available at the
 
 For a host run with Node.js 24, use `npm ci` and `npm start`. Local policies use JSON files under `.data/`. The expense API uses MongoDB at `mongodb://127.0.0.1:27017` and database `reimbursement_mock` by default. Set `MONGODB_URI` and `MONGODB_DATABASE` in the environment or `.env` to use another instance.
 
+## Create the first accounts
+
+Baskin has two roles. **Submitters** can enter expenses and see their own
+outcomes, including Ramp expenses linked to their accounts. **Reviewers** can
+create, review, publish, and archive policies. They can filter across all
+expense review statuses, see the submitter, retry pending cases, and resolve
+them with a note. The legacy MongoDB reimbursement page is reviewer-only.
+
+Create a reviewer and a submitter from the repository root. Each command reads
+a password of at least 12 characters from standard input. In Bash or Zsh, the
+following keeps the password out of the command history.
+
+```sh
+printf 'Reviewer password: '; read -rs baskin_password; printf '\n'
+printf '%s\n' "$baskin_password" | node --env-file-if-exists=.env user-add.js reviewer reviewer "Expense reviewer"
+unset baskin_password
+
+printf 'Submitter password: '; read -rs baskin_password; printf '\n'
+printf '%s\n' "$baskin_password" | node --env-file-if-exists=.env user-add.js submitter alice "Alice"
+unset baskin_password
+```
+
+For a Ramp-linked submitter, append the Ramp business UUID and Ramp user UUID
+after the display name at creation. With Docker, pipe each password into
+`docker compose exec -T app node user-add.js` with the same arguments, then
+restart the app container. The app loads the account file on startup. The file
+defaults to `users.json` under `DATA_DIR` and can be changed with
+`BASKIN_USERS_FILE`. It stores salted password hashes and should stay outside
+version control. Restarting the server signs out current sessions.
+
+Previously anonymous manual expenses remain visible to reviewers as unlinked.
+Submitters see their own agent notes, policy and receipt evidence, public sources,
+and the final justification. Internal finance and HR excerpts stay on the
+reviewer side. A human decision adds its own note and preserves the agent's
+findings.
+
 ## Try Policy Studio
 
 Local mode uses a sample-rule validator.
@@ -48,7 +84,7 @@ After `npm ci`, run `npm test` to check the expense API with a MongoDB test doub
 
 Use Node.js 24 LTS and install the pinned Archil SDK with `npm ci`. Create or select an Archil-managed disk in a region that supports Persistent Sandboxes. Copy `.env.example` to `.env` and set `ARCHIL_API_KEY`, `ARCHIL_REGION`, `ARCHIL_DISK_ID`, and `MODEL_API_KEY`. The validator uses an OpenAI-compatible Chat Completions endpoint. Set `MODEL_BASE_URL` and `MODEL_ID` to use another compatible endpoint or model. The sandbox needs outbound access to that endpoint.
 
-Run one app server per organization and disk catalog. The server binds to loopback by default. The MVP assumes a trusted admin running locally. Put an authenticated access layer in front of it before exposing it to other users.
+Run one app server per organization and disk catalog. The server binds to loopback by default. For HTTPS deployments, configure `SESSION_SECURE=true` and `PUBLIC_ORIGIN` to match the public URL.
 
 The app server uses Archil's S3-compatible object API for the catalog, revisions, and reviews. It starts an independent sandbox per review and uploads the input snapshot into the sandbox's own Archil-backed filesystem. The worker returns cited findings and extracted rules. The server checks them, stores the result, and deletes the sandbox. Pending reviews are recorded in the catalog and requeued on server restart. Each publish checks that the review matches the draft and current published policy set.
 
@@ -118,10 +154,9 @@ staged objects.
   `RAMP_FETCH_RECEIPTS=true` with `receipts:read` to pull OCR line items.
 - To activate a Ramp subscription, retrieve the signed challenge with
   `GET /api/integrations/ramp/verification` and submit it to Ramp's subscription
-  verify endpoint. The challenge route requires `ADMIN_PASSWORD`. Username is
-  `admin`. If exposing the app over HTTPS, set that password or expose only the
-  webhook path and protect the admin routes separately. Ramp deliveries are
-  deduplicated by business and resource ID before review.
+  verify endpoint while signed in as a reviewer. Ramp deliveries are deduplicated
+  by business and resource ID. Baskin links Ramp expenses to submitters using the
+  verified Ramp business and user IDs. Unlinked expenses go to human review.
 
 See the [Ramp webhook guide](https://docs.ramp.com/developer-api/v1/webhooks),
 [Ramp receipts API](https://docs.ramp.com/developer-api/v1/api/receipts), and
@@ -165,5 +200,18 @@ To score the actual model on the same synthetic cases, configure
 `EXPENSE_EVAL_LIVE=1 node --env-file-if-exists=.env --test evals/expense.test.js`.
 The model is live in this mode. The finance, HR, and You.com records remain
 fixed fixtures so the expected decisions are repeatable.
+
+Set `EXPENSE_EVAL_ARCHIL=1` instead to run the model and the worker inside an
+actual Archil sandbox for every case. Use Node.js 24 and set `ARCHIL_API_KEY`,
+`ARCHIL_REGION`, and the model settings in the environment or `.env`:
+
+```sh
+EXPENSE_EVAL_ARCHIL=1 node --env-file-if-exists=.env --test evals/expense.test.js
+```
+
+The eval mounts a read-only copy of the synthetic policy and evidence records.
+With no `ARCHIL_DISK_ID`, it creates and removes a disposable disk. With a
+configured disk ID, it removes only the eval's own staged objects. Live eval
+logs show sandbox creation, readiness, and cleanup for each case.
 
 Manual JSON review submissions use `POST /api/expense-reviews`. The multipart reimbursement API stays at `/api/expenses`. Review decisions are saved in Baskin and do not initiate payments or write back to Ramp.

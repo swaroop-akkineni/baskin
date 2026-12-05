@@ -74,3 +74,20 @@ blockquote { border-left: 2px solid #c9d6bc; color: var(--muted); margin: 9px 0;
 .expense-section a { color: var(--accent); }
 .tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
 .pill[data-state="needs_review"], .pill[data-state="declined"] { color: #784611; background: #f9eedb; }
+
+.login { max-width: 430px; }
+.login-brand { margin-bottom: 20px; }
+#login-error { color: #8c381e; margin-bottom: 12px; }
+.list-filter { font-size: 13px; color: var(--muted); margin: 8px; }
+.expense-owner { display: block; margin-top: 4px; color: var(--muted); font-weight: 400; }
+.library select {
+  margin: 0 8px 12px;
+  width: calc(100% - 16px);
+  padding: 7px 8px;
+  border: 1px solid #cfd4c9;
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}

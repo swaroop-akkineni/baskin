@@ -13,23 +13,25 @@
     <div class="site-header-inner">
       <a class="site-brand" href="/"><span class="site-mark" aria-hidden="true">B</span>Baskin</a>
       <nav class="site-nav" aria-label="Main navigation">
-        <a href="/">Policies</a>
-        <a href="/reimbursements/">Reimbursements</a>
+        <a href="/" data-reviewer hidden>Policies</a>
+        <a href="/reimbursements/" data-reviewer hidden>Reimbursements</a>
         <a href="/expenses" aria-current="page">Expense reviews</a>
       </nav>
-      <span id="mode" class="site-mode"></span>
+      <div class="account"><span id="mode" class="site-mode"></span><div id="account" class="account-controls"></div></div>
     </div>
   </header>
   <main>
-    <div class="page-heading"><h1>Expenses</h1><button id="new-expense" class="primary" type="button">＋ New expense</button></div>
+    <div class="page-heading"><h1 id="expense-heading">Expenses</h1><button id="new-expense" class="primary" type="button" hidden>＋ New expense</button></div>
     <p id="notice" role="status" hidden></p>
     <div class="workspace">
       <aside class="panel library" aria-labelledby="inbox-heading">
         <h2 id="inbox-heading">Expense inbox</h2>
+        <label for="expense-status" class="list-filter">Show expenses</label>
+        <select id="expense-status"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="declined">Declined</option></select>
         <div id="expense-list"></div>
       </aside>
       <div class="content">
-        <section id="intake" class="panel editor" aria-labelledby="submit-heading">
+        <section id="intake" class="panel editor" hidden aria-labelledby="submit-heading">
           <div class="section-heading"><h2 id="submit-heading">Submit expense</h2></div>
           <form id="expense-form">
             <label for="merchant">Merchant</label>
@@ -40,8 +42,6 @@
             </div>
             <label for="department">Department <span class="muted">(optional)</span></label>
             <input id="department" name="department" maxlength="120">
-            <label for="employee-reference">Employee reference <span class="muted">(optional)</span></label>
-            <input id="employee-reference" name="employeeReference" maxlength="160">
             <label for="memo">Business purpose</label>
             <textarea id="memo" name="memo" maxlength="2000" rows="2"></textarea>
             <label for="receipt" class="stacked-label">Receipt details <span class="muted">(optional)</span></label>
@@ -49,6 +49,7 @@
             <div class="editor-actions"><button id="submit" class="primary" type="submit">Submit for review</button></div>
           </form>
         </section>
+        <p id="review-placeholder" class="panel review muted" hidden>Select an expense to see its justification and review details.</p>
         <section id="detail" class="panel review" aria-label="Expense review" hidden></section>
       </div>
     </div>

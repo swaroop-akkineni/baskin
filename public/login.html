@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Baskin · Sign in</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/navigation.css">
+  <script type="module" src="/login.js"></script>
+</head>
+<body>
+  <main class="login">
+    <a class="site-brand login-brand" href="/"><span class="site-mark" aria-hidden="true">B</span>Baskin</a>
+    <section class="panel editor" aria-labelledby="login-heading">
+      <div class="section-heading"><h2 id="login-heading">Sign in</h2></div>
+      <form id="login-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" maxlength="64" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+        <p id="login-error" role="alert" hidden></p>
+        <button class="primary" type="submit">Sign in</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

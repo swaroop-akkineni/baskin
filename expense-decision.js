@@ -45,7 +45,8 @@ export function assessExpense(report, expense, published, company) {
   const citations = report.citations.map(({ sourceId, quote }) => {
     const source = sources.get(sourceId);
     return source && quote.trim() && source.text.includes(quote) && {
-      title: source.title, quote, ...(source.url && { url: source.url }),
+      title: source.title, quote, system: source.system || (source.url ? 'web' : 'company'),
+      ...(source.url && { url: source.url }),
     };
   });
   const evidence = {

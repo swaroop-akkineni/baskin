@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { makeReviewer } from './review.js';
@@ -7,8 +7,10 @@ import { MongoClient } from 'mongodb';
 import { makeExpenseRoutes } from './expenses.js';
 import { makeExpenses } from './expense-reviews.js';
 import { makeRampClient, rampEvent } from './ramp.js';
+import { canReview, makeAuth, readUsers } from './users.js';
 
 const storage = await makeStorage();
+const auth = makeAuth(await readUsers());
 const reviewPolicy = await makeReviewer(storage.mode);
 const mongo = new MongoClient(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017', {
   serverSelectionTimeoutMS: 3000,
@@ -30,9 +32,7 @@ let reviewQueue = Promise.resolve();
 const activeJobs = new Set();
 const rampSecret = process.env.RAMP_WEBHOOK_SECRET;
 const challengeKey = 'orgs/' + org + '/integrations/ramp-verification.json';
-const digest = (value) => createHash('sha256').update(value).digest();
-const adminHash = process.env.ADMIN_PASSWORD ?
-  digest('Basic ' + Buffer.from('admin:' + process.env.ADMIN_PASSWORD).toString('base64')) : null;
+const publicOrigin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null;
 
 function serialize(task) {
   const result = writes.then(task);
@@ -104,7 +104,7 @@ function publishedPolicies(snapshot, excludeId) {
 }
 
 const expenses = await makeExpenses({
-  storage, org, serialize, ramp: makeRampClient(),
+  storage, org, serialize, auth, ramp: makeRampClient(),
   getPolicyVersion: () => catalog.publishedVersion,
   async getPolicies() {
     const snapshot = catalog;
@@ -159,11 +159,11 @@ async function details(entry, snapshot = catalog) {
   return { ...entry, draft, published, review, stale };
 }
 
-async function mutate(entry, method, action, data) {
+async function mutate(entry, method, action, data, reviewer) {
   if (entry?.archived) fail(409, 'This policy is archived.');
   if (entry && data.revisionId !== entry.draftId) fail(409, 'This draft changed. Reload the policy.');
   if (method === 'DELETE') {
-    await updateCatalog({ ...entry, archived: true }, !!entry.publishedId);
+    await updateCatalog({ ...entry, archived: true, archivedBy: reviewer.id }, !!entry.publishedId);
     return { id: entry.id };
   }
   if (action === 'publish') {
@@ -177,7 +177,7 @@ async function mutate(entry, method, action, data) {
         review.error || review.findings.length) fail(409, 'A clear review is required.');
     const published = {
       ...entry, publishedId: entry.draftId, publishedReviewId: entry.reviewId,
-      publishedAt: new Date().toISOString(),
+      publishedAt: new Date().toISOString(), publishedBy: reviewer.id,
     };
     await updateCatalog(published, true);
     return details(published);
@@ -211,7 +211,7 @@ async function mutate(entry, method, action, data) {
   const policyId = entry?.id || randomUUID();
   const revision = {
     id: randomUUID(), parentId: previous?.id || null, title, text, answers,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date().toISOString(), createdBy: reviewer.id,
   };
   const revisionIds = [revision.id, ...(entry?.revisionIds ?? (entry ? [entry.draftId] : []))];
   const next = queueReview({ ...entry, id: policyId, title, draftId: revision.id, revisionIds, updatedAt: revision.createdAt });
@@ -228,6 +228,9 @@ function json(res, data, status = 200) {
 
 const assets = new Map(await Promise.all([
   ['/', './public/index.html', 'text/html'],
+  ['/login', './public/login.html', 'text/html'],
+  ['/login.js', './public/login.js', 'text/javascript'],
+  ['/session.js', './public/session.js', 'text/javascript'],
   ['/app.js', './public/app.js', 'text/javascript'],
   ['/style.css', './public/style.css', 'text/css'],
   ['/expenses', './public/expenses.html', 'text/html'],
@@ -240,6 +243,20 @@ const assets = new Map(await Promise.all([
 ].map(async ([route, file, type]) => [route, { type, body: await readFile(new URL(file, import.meta.url)) }])));
 
 const contentSecurityPolicy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'";
+const publicAssets = new Set(['/login', '/login.js', '/style.css', '/navigation.css']);
+function sendAsset(res, asset, path) {
+  if (path === '/reimbursements/') {
+    res.setHeader('Content-Security-Policy', contentSecurityPolicy + "; img-src 'self' blob:");
+  }
+  const type = asset.type.startsWith('text/') ? asset.type + '; charset=utf-8' : asset.type;
+  res.writeHead(200, { 'Content-Type': type });
+  return res.end(asset.body);
+}
+
+function requireReviewer(user) {
+  if (!canReview(user)) fail(403, 'Reviewer access is required.');
+}
+
 const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -258,42 +275,63 @@ const server = createServer(async (req, res) => {
       return json(res, { id: result.expense.id, duplicate: result.duplicate }, 202);
     }
     if (req.method === 'GET' && path === '/healthz' && await handleExpense(req, res, path)) return;
-    if (adminHash && !timingSafeEqual(digest(req.headers.authorization || ''), adminHash)) {
-      res.setHeader('WWW-Authenticate', 'Basic realm="Baskin"');
-      fail(401, 'Admin sign-in required.');
-    }
     if (req.method === 'GET' && path === '/favicon.ico') {
       res.writeHead(204);
       return res.end();
     }
+    if (req.method === 'GET' && publicAssets.has(path)) return sendAsset(res, assets.get(path), path);
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const expected = publicOrigin || (process.env.SESSION_SECURE === 'true' ? 'https://' : 'http://') + req.headers.host;
+      if (req.headers['sec-fetch-site'] === 'cross-site' ||
+          (req.headers.origin && req.headers.origin !== expected)) fail(403, 'Use the Baskin app to send this request.');
+    }
+    if (req.method === 'POST' && path === '/api/session') {
+      const account = await auth.login(req, res, await readBody(req));
+      if (!account) fail(401, 'Invalid username or password.');
+      return json(res, { user: account });
+    }
+    if (req.method === 'DELETE' && path === '/api/session') {
+      auth.logout(req, res);
+      return json(res, { signedOut: true });
+    }
+    const user = auth.user(req);
+    if (!user) {
+      if (req.method === 'GET' && (assets.get(path)?.type === 'text/html' || path === '/reimbursements')) {
+        res.writeHead(303, { Location: '/login' });
+        return res.end();
+      }
+      fail(401, 'Sign in to Baskin.');
+    }
+    if (req.method === 'GET' && path === '/api/session') return json(res, { user });
+    if (path === '/' && !canReview(user)) {
+      res.writeHead(303, { Location: '/expenses' });
+      return res.end();
+    }
+    if (path === '/reimbursements' || path.startsWith('/reimbursements/') ||
+        /^\/api\/(?:expenses|policies)(?:\/|$)/.test(path)) requireReviewer(user);
     if (req.method === 'GET' && path === '/reimbursements') {
       res.writeHead(308, { Location: '/reimbursements/' + search });
       return res.end();
     }
     const asset = assets.get(path);
-    if (req.method === 'GET' && asset) {
-      if (path === '/reimbursements/') {
-        res.setHeader('Content-Security-Policy', contentSecurityPolicy + "; img-src 'self' blob:");
-      }
-      const type = asset.type.startsWith('text/') ? asset.type + '; charset=utf-8' : asset.type;
-      res.writeHead(200, { 'Content-Type': type });
-      return res.end(asset.body);
-    }
+    if (req.method === 'GET' && asset) return sendAsset(res, asset, path);
     if (await handleExpense(req, res, path)) return;
     if (path === '/api/integrations/ramp/verification' && req.method === 'GET') {
-      if (!adminHash) fail(404, 'Not found.');
+      requireReviewer(user);
       const challenge = await storage.read(challengeKey);
       if (!challenge) fail(404, 'No signed verification challenge has arrived.');
       return json(res, challenge);
     }
     if (path === '/api/expense-context' && req.method === 'PUT') {
+      requireReviewer(user);
       const data = await readBody(req);
       return json(res, await expenses.saveCompany(data.records));
     }
     if (path === '/api/expense-reviews') {
-      if (req.method === 'GET') return json(res, { mode: storage.mode, expenses: expenses.list() });
+      if (req.method === 'GET') return json(res, { mode: storage.mode, expenses: expenses.list(user) });
       if (req.method === 'POST') {
-        const result = await expenses.submitManual(await readBody(req), req.headers['idempotency-key']);
+        if (canReview(user)) fail(403, 'Use a submitter account to submit an expense.');
+        const result = await expenses.submitManual(await readBody(req), req.headers['idempotency-key'], user);
         return json(res, result, 202);
       }
     }
@@ -301,12 +339,18 @@ const server = createServer(async (req, res) => {
     if (expenseRoute) {
       const [, id, action] = expenseRoute;
       if (!action && req.method === 'GET') {
-        const expense = expenses.get(id);
+        const expense = expenses.get(id, user);
         if (!expense) fail(404, 'Expense not found.');
         return json(res, expense);
       }
-      if (action === 'decision' && req.method === 'POST') return json(res, await expenses.decide(id, await readBody(req)));
-      if (action === 'retry' && req.method === 'POST') return json(res, await expenses.retry(id), 202);
+      if (action === 'decision' && req.method === 'POST') {
+        requireReviewer(user);
+        return json(res, await expenses.decide(id, await readBody(req), user));
+      }
+      if (action === 'retry' && req.method === 'POST') {
+        requireReviewer(user);
+        return json(res, await expenses.retry(id, user), 202);
+      }
     }
     const base = '/api/policies';
     if (req.method === 'GET' && path === base) {
@@ -334,7 +378,7 @@ const server = createServer(async (req, res) => {
       const result = await serialize(() => {
         const entry = match ? catalog.policies[match[1]] : null;
         if (match && !entry) fail(404, 'Policy not found.');
-        return mutate(entry, req.method, match?.[2], data);
+        return mutate(entry, req.method, match?.[2], data, user);
       });
       return json(res, result, creating ? 201 : 200);
     }
@@ -358,4 +402,9 @@ for (const entry of Object.values(catalog.policies)) {
 
 server.listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1', () => {
   console.log('Policy Studio listening at http://' + server.address().address + ':' + server.address().port + ' (' + storage.mode + ')');
+  if (storage.mode === 'archil') {
+    console.log('[archil] storage connected', { diskId: storage.diskId, region: process.env.ARCHIL_REGION });
+  } else {
+    console.log('[local] ARCHIL_DISK_ID is unset. Using local storage and deterministic reviewers.');
+  }
 });

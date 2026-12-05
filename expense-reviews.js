@@ -3,6 +3,7 @@ import { assessExpense, budgetConfig, bucketId, resolveBudget, supportedCurrency
 import { makeSandboxWorker } from './sandbox.js';
 import { withExpenseWorkspace } from './expense-workspace.js';
 import { makeContextConnectors, normalizeCompany } from './expense-context.js';
+import { canReview } from './users.js';
 
 function reject(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -16,7 +17,7 @@ function inputText(input, field, max, required = false) {
   return value.trim();
 }
 
-function manualExpense(input) {
+function manualExpense(input, employeeReference) {
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0 || !supportedCurrency(input.currency)) {
     reject(400, 'Provide a positive integer amount in the currency’s minor unit and a valid currency.');
   }
@@ -24,7 +25,7 @@ function manualExpense(input) {
     merchant: inputText(input, 'merchant', 160, true), currency: input.currency, amountMinor: input.amountMinor,
     memo: inputText(input, 'memo', 2000), receiptText: inputText(input, 'receiptText', 8000),
     department: inputText(input, 'department', 120),
-    employeeReference: inputText(input, 'employeeReference', 160), categoryHint: '',
+    employeeReference, categoryHint: '',
   };
 }
 
@@ -55,13 +56,25 @@ function demoExpenseReview({ expense, published }) {
       'The local demo could not match the expense to a published policy.',
     policies: (decision === 'decline' ? deny : decision === 'approve' ? allow : [])
       .map(({ revisionId, ruleIndex }) => ({ revisionId, ruleIndex })),
-    citations: [],
+    citations: expense.receiptText ? [{ sourceId: 'expense-receipt', quote: expense.receiptText.slice(0, 500) }] : [],
   };
 }
 
 const expenseId = (parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
 
-export async function makeExpenses({ storage, org, serialize, getPolicies, getPolicyVersion, ramp }) {
+const queuedJustification = { by: 'system', text: 'Queued for the agent to check the published policies and available evidence.' };
+
+function currentJustification(entry) {
+  if (entry.status === 'queued') return queuedJustification;
+  return entry.justification ||
+    (entry.resolution?.note ? { by: 'reviewer', text: entry.resolution.note } :
+      entry.status === 'declined' && entry.report?.decision === 'approve' ?
+      { by: 'system', text: 'The expense qualified under policy, but the applicable budget is exhausted.' } :
+      { by: entry.report?.reason ? 'agent' : 'system',
+        text: entry.report?.reason || 'The available record has no review explanation.' });
+}
+
+export async function makeExpenses({ storage, org, serialize, getPolicies, getPolicyVersion, ramp, auth }) {
   const root = 'orgs/' + org + '/';
   const stateKey = root + 'expenses/state.json';
   const budgets = budgetConfig(process.env.EXPENSE_BUDGETS_JSON, storage.mode);
@@ -69,6 +82,28 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
   let entries = await storage.read(stateKey) || {};
   let queue = Promise.resolve();
   const jobs = new Set();
+  const ownerOf = (entry) => entry.ownerId || (entry.source.kind === 'ramp' ?
+    auth.rampOwner(entry.source.businessId, entry.expense?.rampUserId ?? entry.expense?.employeeReference) : null);
+  const canSee = (entry, user) => entry && (canReview(user) || ownerOf(entry) === user.id);
+  function view(entry, user) {
+    const owner = ownerOf(entry);
+    const justification = currentJustification(entry);
+    if (canReview(user)) return { ...entry, justification, submittedBy: owner ? auth.getUser(owner)?.name || null : null };
+    const { id, status, approvedMinor, submittedAt, reviewedAt, expense, report, agentNote } = entry;
+    return {
+      id, status, approvedMinor, submittedAt, reviewedAt, justification, agentNote,
+      source: { kind: entry.source.kind },
+      expense: expense && {
+        merchant: expense.merchant, amountMinor: expense.amountMinor, currency: expense.currency,
+        memo: expense.memo, receiptText: expense.receiptText,
+      },
+      report: report && {
+        category: report.category, tags: report.tags,
+        policies: report.policies?.map(({ title, quote }) => ({ title, quote })),
+        citations: report.citations?.filter(({ system, url }) => system === 'expense' || !!url),
+      },
+    };
+  }
   const run = storage.mode === 'local' ? demoExpenseReview : await makeSandboxWorker({
     kind: 'expense',
     entry: new URL('./expense-worker.js', import.meta.url),
@@ -97,6 +132,7 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
     let policyVersion;
     let retryable = false;
     let contextStatus;
+    let agentNote;
     try {
       if (entry.source.kind === 'ramp') expense = await ramp.fetchExpense(entry.source);
       if (expense.nonExpense || !(expense.amountMinor > 0) || !supportedCurrency(expense.currency)) {
@@ -112,11 +148,12 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
         const evidence = [...company, ...(expense.receiptText ? [{
           id: 'expense-receipt', system: 'expense', title: 'Itemized receipt', text: expense.receiptText,
         }] : [])];
-        const { employeeReference, receiptText, ...expenseSummary } = expense;
+        const { employeeReference, rampUserId, receiptText, ...expenseSummary } = expense;
         const input = { reviewId: entry.reviewId, expense: expenseSummary, contextStatus };
         const raw = storage.mode === 'local' ? await run({ expense, published }) :
           await withExpenseWorkspace({ storage, root, published, evidence }, (mounts) => run(input, mounts));
         report = assessExpense(raw, expense, published, evidence);
+        agentNote = { text: report.reason, recommendation: report.decision };
         const unavailable = Object.entries(contextStatus).filter(([, status]) => status === 'unavailable');
         if (unavailable.length) {
           const systems = unavailable.map(([system]) => system === 'hr' ? 'HR' : 'Finance').join(' and ');
@@ -137,24 +174,37 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
       }
       let status = report.decision === 'decline' ? 'declined' : 'needs_review';
       let approved = { approvedMinor: 0, budgetBucket: null };
-      if (report.decision === 'approve') {
+      let justification = { by: retryable || !report.category ? 'system' : 'agent', text: report.reason };
+      const ownerId = ownerOf({ ...entry, expense });
+      if (entry.source.kind === 'ramp' && !ownerId) {
+        status = 'needs_review';
+        justification = { by: 'system', text: 'No submitter account is linked to the Ramp user. A reviewer must check ownership before approving.' };
+      } else if (report.decision === 'approve') {
         const allocation = resolveBudget(entries, budgets, expense.currency, report.eligibleMinor, report.budgetBucket);
         if (allocation) {
           approved = allocation;
           status = allocation.approvedMinor ? 'approved' : 'declined';
+          if (!allocation.approvedMinor) {
+            justification = { by: 'system', text: 'The expense qualified under policy, but the applicable budget is exhausted.' };
+          } else if (allocation.approvedMinor < expense.amountMinor) {
+            const limit = allocation.approvedMinor < report.eligibleMinor ? 'the available budget' : 'the policy-eligible portion';
+            justification = { by: 'agent', text: report.reason + ' The approval is limited to ' + limit + '.' };
+          }
         } else {
           report = { ...report, reason: 'Configure a budget in the expense currency before approving.' };
+          justification = { by: 'system', text: report.reason };
           retryable = true;
         }
       }
       await save({
-        ...entry, ...approved, expense, report, policyVersion, contextStatus, status, retryable,
+        ...entry, ...approved, expense, report, policyVersion, contextStatus, status, retryable, justification, agentNote,
+        ownerId,
         reviewedAt: new Date().toISOString(),
       });
     });
   }
 
-  async function submit(id, source, expense) {
+  async function submit(id, source, expense, ownerId = null) {
     return serialize(async () => {
       const existing = entries[id];
       if (existing) {
@@ -165,7 +215,7 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
         return { expense: existing, duplicate: true };
       }
       const entry = await save({
-        id, source, expense, reviewId: randomUUID(), status: 'queued',
+        id, source, expense, ownerId, reviewId: randomUUID(), status: 'queued', justification: queuedJustification,
         approvedMinor: 0, budgetBucket: null, submittedAt: new Date().toISOString(),
       });
       schedule(entry);
@@ -187,29 +237,34 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
       await serialize(() => storage.write(root + 'company/context.json', company));
       return { count: company.length };
     },
-    list: () => Object.values(entries).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
-    get: (id) => entries[id] ?? null,
-    submitManual(input, idempotencyKey) {
+    list: (user) => Object.values(entries).filter((entry) => canSee(entry, user))
+      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)).map((entry) => view(entry, user)),
+    get(id, user) {
+      const entry = entries[id];
+      return canSee(entry, user) ? view(entry, user) : null;
+    },
+    async submitManual(input, idempotencyKey, user) {
       if (idempotencyKey && !/^[\w-]{1,128}$/.test(idempotencyKey)) reject(400, 'Invalid idempotency key.');
-      return submit(idempotencyKey ? expenseId(['manual', idempotencyKey]) : expenseId([randomUUID()]),
-        { kind: 'manual' }, manualExpense(input));
+      const result = await submit(idempotencyKey ? expenseId(['manual', user.id, idempotencyKey]) : expenseId([randomUUID()]),
+        { kind: 'manual' }, manualExpense(input, auth.employeeReference(user.id)), user.id);
+      return { ...result, expense: view(result.expense, user) };
     },
     submitRamp(source) {
       return submit(expenseId(['ramp', source.businessId, source.resource, source.resourceId]),
         { ...source, kind: 'ramp' }, null);
     },
-    async retry(id) {
+    async retry(id, reviewer) {
       return serialize(async () => {
         const entry = entries[id];
         if (!entry) reject(404, 'Expense not found.');
         if (entry.status !== 'needs_review' && entry.status !== 'queued') reject(409, 'This expense is already decided.');
-        if (entry.status === 'queued' && jobs.has(entry.reviewId)) return entry;
-        const next = await save({ ...entry, reviewId: randomUUID(), status: 'queued', retryable: false });
+        if (entry.status === 'queued' && jobs.has(entry.reviewId)) return view(entry, reviewer);
+        const next = await save({ ...entry, reviewId: randomUUID(), status: 'queued', retryable: false, justification: queuedJustification });
         schedule(next);
-        return next;
+        return view(next, reviewer);
       });
     },
-    async decide(id, data) {
+    async decide(id, data, reviewer) {
       const note = inputText(data, 'note', 1500, true);
       if (!['approve', 'decline'].includes(data.decision)) reject(400, 'Choose approve or decline.');
       return serialize(async () => {
@@ -218,6 +273,7 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
         if (entry.status !== 'needs_review') reject(409, 'This expense is not awaiting review.');
         let approved = { approvedMinor: 0, budgetBucket: null };
         if (data.decision === 'approve') {
+          if (entry.source.kind === 'ramp' && !ownerOf(entry)) reject(409, 'Link the Ramp user to a submitter before approving.');
           const expense = entry.expense;
           if (!expense || expense.nonExpense || !(expense.amountMinor > 0) || !supportedCurrency(expense.currency)) {
             reject(409, 'A positive expense amount and currency are required.');
@@ -231,10 +287,13 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
           approved = resolveBudget(entries, budgets, expense.currency, eligible, bucket);
           if (!approved?.approvedMinor) reject(409, 'No funds are available in that budget and currency.');
         }
-        return save({
+        const next = await save({
           ...entry, ...approved, status: data.decision === 'approve' ? 'approved' : 'declined',
-          resolution: { note, at: new Date().toISOString() }, retryable: false,
+          justification: { by: 'reviewer', text: note + (data.decision === 'approve' &&
+            approved.approvedMinor < entry.expense.amountMinor ? ' Only part of the submitted amount was approved.' : '') },
+          resolution: { note, reviewerId: reviewer.id, reviewerName: reviewer.name, at: new Date().toISOString() }, retryable: false,
         });
+        return view(next, reviewer);
       });
     },
   };

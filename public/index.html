@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/navigation.css">
   <script type="module" src="/app.js"></script>
+  <script type="module" src="/session.js"></script>
 </head>
 <body>
   <header class="site-header">
@@ -17,7 +18,7 @@
         <a href="/reimbursements/">Reimbursements</a>
         <a href="/expenses">Expense reviews</a>
       </nav>
-      <span id="mode" class="site-mode"></span>
+      <div class="account"><span id="mode" class="site-mode"></span><div id="account" class="account-controls"></div></div>
     </div>
   </header>
   <main>
@@ -26,6 +27,8 @@
     <div class="workspace">
       <aside class="panel library" aria-labelledby="library-heading">
         <h2 id="library-heading">Policy library</h2>
+        <label for="policy-status" class="list-filter">Show policies</label>
+        <select id="policy-status"><option value="all">All policies</option><option value="open">Open drafts</option><option value="published">Published policies</option></select>
         <div id="policy-list"></div>
         <details id="archive-list" hidden><summary>Archived policies</summary><div id="archived"></div></details>
       </aside>

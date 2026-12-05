@@ -23,12 +23,16 @@ export async function makeSandboxWorker({ kind, entry, instructionsPath, extraEn
   });
   const script = bundle.outputFiles[0].contents;
   return async (input, mounts = []) => {
+    const started = Date.now();
+    console.log('[archil] creating sandbox', { kind, reviewId: input.reviewId, mounts: mounts.length });
     const sandbox = await createSandbox({
       name: 'baskin-' + kind + '-' + randomUUID(),
       baseImage: 'node:22-bookworm-slim', memSizeMiB: 1024,
       maxTtlSeconds: 600, onTimeout: 'delete',
       ...(mounts.length && { mounts }),
     });
+    console.log('[archil] sandbox ready', { kind, reviewId: input.reviewId, sandboxId: sandbox.id });
+    let completed = false;
     try {
       const setup = await sandbox.exec('mkdir -p /workspace', { timeoutSeconds: 15 });
       if (setup.exitCode !== 0) throw new Error('Could not prepare the Archil workspace');
@@ -43,13 +47,24 @@ export async function makeSandboxWorker({ kind, entry, instructionsPath, extraEn
         'umask 077 && node worker.cjs input.json result.json instructions.md',
         { cwd: '/workspace', env, timeoutSeconds: Math.ceil(config.timeoutMs / 1000) + 15 },
       );
-      if (result.exitCode !== 0) throw new Error('Archil ' + kind + ' worker failed');
-      return JSON.parse(result.stdout);
+      if (result.exitCode !== 0) {
+        const diagnostic = result.stderr?.match(/(?:Expense|Policy) agent failed: ([\w-]+)(?: HTTP (\d{3}))?/);
+        if (diagnostic) console.error('[archil] worker error', { sandboxId: sandbox.id,
+          error: diagnostic[1], httpStatus: diagnostic[2] });
+        throw new Error('Archil ' + kind + ' worker failed');
+      }
+      const output = JSON.parse(result.stdout);
+      completed = true;
+      return output;
     } finally {
       try {
+        await sandbox.stop();
         await sandbox.delete();
-      } catch {
-        await sandbox.stop().catch(() => console.error('Could not stop sandbox', sandbox.id));
+        console.log('[archil] sandbox deleted', { kind, reviewId: input.reviewId,
+          sandboxId: sandbox.id, completed, durationMs: Date.now() - started });
+      } catch (error) {
+        console.error('[archil] sandbox cleanup failed', { kind, reviewId: input.reviewId,
+          sandboxId: sandbox.id, error: error.name, status: error.status ?? error.statusCode });
       }
     }
   };

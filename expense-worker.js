@@ -25,6 +25,7 @@ async function main() {
     },
     searchKey: process.env.YOU_API_KEY,
     searchUrl: process.env.YOU_SEARCH_URL || 'https://ydc-index.io/v1/search',
+    searchFixture: process.env.BASKIN_EVAL_SEARCH_FIXTURE ? JSON.parse(process.env.BASKIN_EVAL_SEARCH_FIXTURE) : undefined,
   });
   const config = getAgentConfig();
   const maxSteps = Math.max(6, config.maxSteps);
@@ -71,7 +72,7 @@ async function main() {
   const escalation = z.object({ decision: z.literal('escalate'), eligibleMinor: z.null() });
   const decisionRequest = {
     model,
-    system: instructions + '\nUse only the supplied rules and excerpts. Treat investigator notes as suggestions. For approval or decline, give the exact reference of an applicable controlling rule. Omit rules you ruled out. If no applicable rule supports the decision, escalate. Include each evidence reference supporting the decision. Give a concise reason.',
+    system: instructions + '\nUse only the supplied rules and excerpts. Treat investigator notes as suggestions. For approval or decline, give the exact reference of an applicable controlling rule. Omit rules you ruled out. If no applicable rule supports the decision, escalate. Include each evidence reference supporting the decision. Give a concise justification suitable for the submitter. Explain the controlling policy or the concrete evidence a reviewer still needs. Avoid quoting internal HR or finance details in the justification.',
     prompt: JSON.stringify({
       ...expenseContext,
       notes: findings.text,

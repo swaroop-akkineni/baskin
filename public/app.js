@@ -20,6 +20,7 @@ async function api(path = '', method = 'GET', data) {
     ...(data && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
   });
   const body = await res.json();
+  if (res.status === 401) location.replace('/login');
   if (!res.ok) throw new Error(body.message);
   return body;
 }
@@ -39,11 +40,14 @@ function stateOf(policy) {
 function list() {
   $('policy-list').replaceChildren();
   $('archived').replaceChildren();
-  $('archive-list').hidden = !policies.some((policy) => policy.archived);
-  if (!policies.some((policy) => !policy.archived)) {
-    $('policy-list').append(el('p', 'No policies yet.', 'muted'));
+  const filter = $('policy-status').value;
+  const visible = policies.filter((policy) => filter === 'all' || (!policy.archived &&
+    (filter === 'open' ? policy.draftId !== policy.publishedId : !!policy.publishedId)));
+  $('archive-list').hidden = !visible.some((policy) => policy.archived);
+  if (!visible.some((policy) => !policy.archived)) {
+    $('policy-list').append(el('p', policies.length ? 'No policies match this filter.' : 'No policies yet.', 'muted'));
   }
-  for (const policy of [...policies].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
+  for (const policy of visible.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
     const row = $('policy-row').content.firstElementChild.cloneNode(true);
     row.querySelector('.policy-title').textContent = policy.title;
     row.querySelector('.pill').textContent = stateOf(policy);
@@ -247,6 +251,7 @@ $('editor').addEventListener('input', () => {
   }
 });
 $('new-policy').addEventListener('click', () => select(null));
+$('policy-status').addEventListener('change', list);
 $('archive').addEventListener('click', () => {
   if (window.confirm('Archive this policy? It will no longer apply to future expenses.')) {
     action('archive', {}, 'Policy archived.');

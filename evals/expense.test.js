@@ -1,21 +1,48 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { promisify } from 'node:util';
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { assessExpense, resolveBudget } from '../expense-decision.js';
 import { withExpenseWorkspace } from '../expense-workspace.js';
+import { makeSandboxWorker } from '../sandbox.js';
+import { makeStorage } from '../storage.js';
 import { cases } from './expense-cases.js';
 
-const live = process.env.EXPENSE_EVAL_LIVE === '1';
+const archil = process.env.EXPENSE_EVAL_ARCHIL === '1';
+const live = archil || process.env.EXPENSE_EVAL_LIVE === '1';
 const apiKey = process.env.MODEL_API_KEY || process.env.OPENAI_API_KEY;
 const modelId = process.env.MODEL_ID || 'gpt-4.1-mini';
 const worker = fileURLToPath(new URL('../expense-worker.js', import.meta.url));
 const instructions = fileURLToPath(new URL('../agent/expense-instructions.md', import.meta.url));
+const archilRoot = 'orgs/eval-' + randomUUID() + '/';
+let archilStorage;
+let temporaryDisk;
+if (archil) {
+  before(async () => {
+    assert.ok(apiKey, 'Set MODEL_API_KEY or OPENAI_API_KEY for Archil evals.');
+    assert.ok(process.env.ARCHIL_API_KEY && process.env.ARCHIL_REGION,
+      'Set ARCHIL_API_KEY and ARCHIL_REGION for Archil evals.');
+    if (!process.env.ARCHIL_DISK_ID) {
+      const { createDisk } = await import('disk');
+      ({ disk: temporaryDisk } = await createDisk({ name: 'baskin-eval-' + randomUUID() }));
+      process.env.ARCHIL_DISK_ID = temporaryDisk.id;
+      console.log('[archil] created disposable eval disk', { diskId: temporaryDisk.id });
+    }
+    archilStorage = await makeStorage();
+    assert.equal(archilStorage.mode, 'archil');
+  });
+  after(async () => {
+    if (!temporaryDisk) return;
+    await temporaryDisk.delete();
+    console.log('[archil] removed disposable eval disk', { diskId: temporaryDisk.id });
+  });
+}
 
 function completion(request, fixture, step) {
   const tool = (id, name, args) => ({
@@ -68,7 +95,8 @@ function completion(request, fixture, step) {
 }
 
 for (const fixture of cases) {
-  test((live ? 'Model eval ' : 'Deterministic replay ') + fixture.name, { timeout: 110_000 }, async (t) => {
+  test((archil ? 'Archil eval ' : live ? 'Model eval ' : 'Deterministic replay ') + fixture.name,
+    { timeout: archil ? 200_000 : 110_000 }, async (t) => {
     if (live) assert.ok(apiKey, 'Set MODEL_API_KEY or OPENAI_API_KEY for live model evals.');
     const dir = await mkdtemp(join(tmpdir(), 'baskin-eval-'));
     t.after(() => rm(dir, { recursive: true, force: true }));
@@ -90,10 +118,13 @@ for (const fixture of cases) {
         res.writeHead(404).end();
       }
     });
-    await new Promise((ok, reject) => mocks.once('error', reject).listen(0, '127.0.0.1', ok));
-    t.after(() => mocks.close());
-    const origin = 'http://127.0.0.1:' + mocks.address().port;
-    const storage = {
+    let origin;
+    if (!archil) {
+      await new Promise((ok, reject) => mocks.once('error', reject).listen(0, '127.0.0.1', ok));
+      t.after(() => mocks.close());
+      origin = 'http://127.0.0.1:' + mocks.address().port;
+    }
+    const storage = archilStorage || {
       diskId: 'fixture-disk',
       async write(path, data) {
         const file = join(dir, path);
@@ -105,24 +136,36 @@ for (const fixture of cases) {
       },
     };
     await withExpenseWorkspace({
-      storage, root: 'orgs/fixture/', published: [fixture.policy], evidence: fixture.records,
+      storage, root: archil ? archilRoot : 'orgs/fixture/', published: [fixture.policy], evidence: fixture.records,
     }, async ([mount]) => {
       assert.equal(mount.readOnly, true);
       const input = join(dir, 'input.json');
       const output = join(dir, 'output.json');
-      await writeFile(input, JSON.stringify({ expense: fixture.expense }));
-      await promisify(execFile)(process.execPath, [worker, input, output, instructions], {
-        env: {
-          ...process.env,
-          MODEL_BASE_URL: live ? process.env.MODEL_BASE_URL || 'https://api.openai.com/v1' : origin + '/v1',
-          MODEL_API_KEY: live ? apiKey : 'fixture-key',
-          MODEL_ID: live ? modelId : 'fixture-model',
-          YOU_API_KEY: fixture.web ? 'fixture-search-key' : '',
-          YOU_SEARCH_URL: origin + '/search',
-          EXPENSE_CONTEXT_ROOT: join(dir, mount.subdirectory),
-        },
-      });
-      const report = JSON.parse(await readFile(output, 'utf8'));
+      const payload = { expense: fixture.expense, reviewId: randomUUID() };
+      let report;
+      if (archil) {
+        const run = await makeSandboxWorker({
+          kind: 'expense-eval',
+          entry: new URL('../expense-worker.js', import.meta.url),
+          instructionsPath: new URL('../agent/expense-instructions.md', import.meta.url),
+          extraEnv: fixture.web ? { BASKIN_EVAL_SEARCH_FIXTURE: JSON.stringify({ results: { web: [fixture.web] } }) } : {},
+        });
+        report = await run(payload, [mount]);
+      } else {
+        await writeFile(input, JSON.stringify(payload));
+        await promisify(execFile)(process.execPath, [worker, input, output, instructions], {
+          env: {
+            ...process.env,
+            MODEL_BASE_URL: live ? process.env.MODEL_BASE_URL || 'https://api.openai.com/v1' : origin + '/v1',
+            MODEL_API_KEY: live ? apiKey : 'fixture-key',
+            MODEL_ID: live ? modelId : 'fixture-model',
+            YOU_API_KEY: fixture.web ? 'fixture-search-key' : '',
+            YOU_SEARCH_URL: origin + '/search',
+            EXPENSE_CONTEXT_ROOT: join(dir, mount.subdirectory),
+          },
+        });
+        report = JSON.parse(await readFile(output, 'utf8'));
+      }
       if (!live && fixture.web && fixture.decision !== 'escalate') assert.equal(modelCalls, 4);
       const decision = assessExpense(report, fixture.expense, [fixture.policy], fixture.records);
       assert.equal(decision.decision, fixture.decision, JSON.stringify({
@@ -136,7 +179,9 @@ for (const fixture of cases) {
       for (const id of fixture.required) {
         assert.ok(report.citations.some(({ sourceId }) => sourceId === id), 'Missing citation for ' + id);
       }
-      if (fixture.web) {
+      if (fixture.web && archil) {
+        assert.ok(report.webSources.some(({ url }) => url === fixture.web.url), 'Expected an actual search tool invocation on the fixture.');
+      } else if (fixture.web) {
         assert.equal(searchCalls, 1);
         assert.deepEqual(requests[0], { query: 'Business profile and products for merchant: Northstar House', count: 4 });
       }

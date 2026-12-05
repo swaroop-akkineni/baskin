@@ -87,3 +87,28 @@
     padding-block: 10px;
   }
 }
+
+.account, .account-controls {
+  grid-area: mode;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: end;
+}
+.account .site-mode { display: none; }
+.account-name { white-space: nowrap; font-size: 13px; color: #536457; }
+.signout {
+  border: 1px solid #dedfd5;
+  border-radius: 7px;
+  color: #244c38;
+  background: transparent;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 13px;
+  min-height: 32px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (max-width: 520px) {
+  .account-name { display: none; }
+}

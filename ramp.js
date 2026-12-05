@@ -88,6 +88,7 @@ export function makeRampClient(env = process.env) {
       const item = await response.json();
       if (item.id !== source.resourceId) throw new Error('Ramp returned an unexpected resource');
       const amount = item.entity_amount;
+      const employeeId = item.card_holder?.user_id || item.card_holder?.id || item.user_id || item.user?.id;
       return {
         merchant: clean(item.merchant_name || item.merchant || item.merchant_descriptor, 160),
         amountMinor: Number.isSafeInteger(amount?.value) ? amount.value : null,
@@ -95,8 +96,8 @@ export function makeRampClient(env = process.env) {
         memo: clean(item.memo, 2000),
         receiptText: amount?.value > 0 && item.direction !== 'USER_TO_BUSINESS' ? await receiptText(source) : '',
         department: clean(item.card_holder?.department_name || item.user?.department_name, 120),
-        employeeReference: clean(item.card_holder?.user_id || item.card_holder?.id || item.user_id ||
-          item.user?.id || item.card_holder?.email || item.user?.email, 160),
+        rampUserId: resourceId(employeeId) ? employeeId : null,
+        employeeReference: clean(employeeId || item.card_holder?.email || item.user?.email, 160),
         categoryHint: clean(item.merchant_category_code_description, 160),
         nonExpense: item.direction === 'USER_TO_BUSINESS',
       };

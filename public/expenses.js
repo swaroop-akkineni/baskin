@@ -1,4 +1,8 @@
+import { activeUser } from './session.js';
+
 const $ = (id) => document.getElementById(id);
+const user = await activeUser;
+const reviewer = user?.role === 'reviewer';
 const base = '/api/expense-reviews';
 let entries = [];
 let selectedId = null;
@@ -26,6 +30,7 @@ async function request(path, method = 'GET', body, key) {
     } }),
   });
   const payload = await response.json();
+  if (response.status === 401) location.replace('/login');
   if (!response.ok) throw new Error(payload.message);
   return payload;
 }
@@ -56,12 +61,17 @@ function badge(entry) {
 function list() {
   const inbox = $('expense-list');
   inbox.replaceChildren();
-  if (!entries.length) inbox.append(el('p', 'No expenses yet.', 'muted'));
-  for (const entry of entries) {
+  const filter = $('expense-status').value;
+  const visible = entries.filter(({ status }) => filter === 'all' || filter === status ||
+    (filter === 'pending' && ['queued', 'needs_review'].includes(status)));
+  if (!visible.length) inbox.append(el('p', entries.length ? 'No expenses match this status.' : 'No expenses yet.', 'muted'));
+  for (const entry of visible) {
     const row = el('button', '', 'policy-row');
     row.type = 'button';
     row.setAttribute('aria-current', String(entry.id === selectedId));
-    row.append(el('span', entry.expense?.merchant || 'Ramp expense', 'policy-title'), badge(entry));
+    const identity = el('span', entry.expense?.merchant || 'Ramp expense', 'policy-title');
+    if (reviewer) identity.append(el('small', entry.submittedBy || 'Unlinked submitter', 'expense-owner'));
+    row.append(identity, badge(entry));
     row.addEventListener('click', () => {
       selectedId = entry.id;
       notice();
@@ -81,7 +91,8 @@ function section(container, label) {
 
 function detail(entry) {
   const panel = $('detail');
-  $('intake').hidden = !!entry;
+  $('intake').hidden = !!entry || reviewer;
+  $('review-placeholder').hidden = !!entry || !reviewer;
   panel.hidden = !entry;
   panel.replaceChildren();
   if (!entry) return;
@@ -95,6 +106,7 @@ function detail(entry) {
   approved.append(el('strong', entry.status === 'approved' ? money(entry.approvedMinor, entry.expense.currency) : '—'));
   summary.append(submitted, approved);
   panel.append(summary, el('p', entry.source.kind === 'ramp' ? 'Source: Ramp' : 'Source: Manual submission', 'muted'));
+  if (reviewer) panel.append(el('p', entry.submittedBy || 'Unlinked submitter', 'muted'));
   for (const value of [entry.expense?.department, entry.expense?.memo]) {
     if (value) panel.append(el('p', value, 'pre'));
   }
@@ -104,18 +116,23 @@ function detail(entry) {
     panel.append(receipt);
   }
   const report = entry.report;
-  if (entry.status === 'queued') {
-    panel.append(el('p', 'Checking published policies and available evidence…', 'expense-line muted'));
-    return;
+  const agentNote = entry.agentNote || (report?.reason && report.category ? { text: report.reason } : null);
+  if (entry.justification && (!agentNote || entry.justification.text !== agentNote.text)) {
+    const labels = { system: 'Review status', agent: 'Agent justification', reviewer: 'Reviewer justification' };
+    section(panel, labels[entry.justification.by])
+      .append(el('p', entry.justification.text, 'expense-line expense-reason'));
   }
+  if (entry.status === 'queued') return;
   if (report) {
-    const review = section(panel, report.category || 'Review findings');
+    const review = section(panel, agentNote ? 'Agent note' : 'Review findings');
+    if (agentNote) review.append(el('p', agentNote.text, 'expense-line expense-reason'));
+    if (report.category) review.append(el('p', report.category, 'expense-line muted'));
     if (report.tags?.length) {
       const tags = el('div', '', 'tags');
       for (const tag of report.tags) tags.append(el('span', tag, 'pill'));
       review.append(tags);
     }
-    review.append(el('p', report.reason, 'expense-line expense-reason'));
+    if (report.policies?.length || report.citations?.length) review.append(el('h3', 'Evidence', 'expense-line'));
     for (const policy of report.policies || []) {
       review.append(el('blockquote', policy.title + ': “' + policy.quote + '”'));
     }
@@ -151,9 +168,9 @@ function detail(entry) {
     if (entry.status === 'declined') budget.append(el('p', 'No budget was available.', 'muted'));
   }
   if (entry.resolution) {
-    section(panel, 'Human decision').append(el('p', entry.resolution.note, 'pre'));
+    section(panel, 'Human decision').append(el('p', entry.resolution.reviewerName || 'Reviewer', 'pre'));
   }
-  if (entry.status === 'needs_review') renderResolution(panel, entry);
+  if (reviewer && entry.status === 'needs_review') renderResolution(panel, entry);
 }
 
 function renderResolution(panel, entry) {
@@ -258,4 +275,10 @@ async function refresh() {
   }
   setTimeout(refresh, 2000);
 }
-void refresh();
+$('expense-status').addEventListener('change', list);
+if (user) {
+  $('new-expense').hidden = reviewer;
+  $('expense-heading').textContent = reviewer ? 'Expense reviews' : 'My expenses';
+  detail(null);
+  void refresh();
+}
