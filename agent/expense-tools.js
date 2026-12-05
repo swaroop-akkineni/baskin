@@ -15,7 +15,7 @@ export function expenseTools({ expense, catalog, readRecord, searchKey, searchUr
   let merchantSearch;
   const webSources = [];
   const disclosedSources = new Map();
-  const disclosedRules = new Set();
+  const disclosedRules = new Map();
   function disclose(id, text) {
     disclosedSources.set(id, [...(disclosedSources.get(id) || []), text]);
   }
@@ -72,8 +72,9 @@ export function expenseTools({ expense, catalog, readRecord, searchKey, searchUr
         const { text, rules } = await readRecord(item);
         const rulePage = (rules || []).slice(ruleOffset, ruleOffset + rulePageSize).map((rule, index) => {
           const ruleIndex = ruleOffset + index;
-          disclosedRules.add(item.id + ':' + ruleIndex);
-          return { ...rule, quote: rule.quote.slice(0, 300), ruleIndex };
+          const disclosed = { ...rule, quote: rule.quote.slice(0, 300), ruleIndex };
+          disclosedRules.set(item.id + ':' + ruleIndex, { ...disclosed, revisionId: item.id });
+          return disclosed;
         });
         const excerpt = text.slice(textOffset, textOffset + textPageSize);
         disclose(item.id, excerpt);
@@ -127,5 +128,6 @@ export function expenseTools({ expense, catalog, readRecord, searchKey, searchUr
       },
     });
   }
-  return { tools, webSources, disclosedSources, disclosedRules };
+  const firstPage = () => tools.context_catalog.execute({ system: null, query: '', offset: 0 });
+  return { firstPage, tools, webSources, disclosedSources, disclosedRules };
 }

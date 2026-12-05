@@ -90,9 +90,11 @@ records under a unique job subdirectory on that disk. The sandbox mounts only
 that subdirectory at `/context` with read-only access. Its separate workspace
 at `/workspace` is writable.
 
-The model starts with the expense summary. It calls `context_catalog` to see
-record titles and policy categories, then uses `search_context` for small
-matching excerpts or `read_context_record` for bounded text and rule pages.
+The model starts with the expense summary and a catalog page of record titles
+and policy categories. It can call `context_catalog` for more entries,
+`search_context` for small matching excerpts, or `read_context_record` for
+bounded text and rule pages. A separate model call converts the consulted
+evidence into a structured decision without exposing research tools.
 Adapters should supply concise, relevant records instead of exporting raw
 tables. The worker verifies that the agent consulted its cited records, and
 the server verifies policy and evidence citations before applying budget
@@ -160,7 +162,7 @@ decision checks.
 
 To score the actual model on the same synthetic cases, configure
 `MODEL_API_KEY` or `OPENAI_API_KEY` and run
-`EXPENSE_EVAL_LIVE=1 node --test evals/expense.test.js`.
+`EXPENSE_EVAL_LIVE=1 node --env-file-if-exists=.env --test evals/expense.test.js`.
 The model is live in this mode. The finance, HR, and You.com records remain
 fixed fixtures so the expected decisions are repeatable.
 

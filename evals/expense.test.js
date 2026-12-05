@@ -23,26 +23,35 @@ function completion(request, fixture, step) {
   });
   let toolCalls = [];
   if (step === 0) {
-    toolCalls = [tool('catalog', 'context_catalog', { system: null, query: '', offset: 0 })];
-  } else if (step === 1) {
+    assert.ok(request.tools.some(({ function: fn }) => fn.name === 'context_catalog'));
+    assert.ok(request.messages.some(({ content }) => typeof content === 'string' && content.includes('"catalog"')));
+    assert.equal(request.response_format, undefined);
     toolCalls = [fixture.policy, ...fixture.records].map((_, index) =>
       tool('record-' + index, 'read_context_record', { handle: String(index), textOffset: 0, ruleOffset: 0 }));
     if (fixture.web) toolCalls.push(tool('web', 'research_merchant', {}));
+  } else if (step === 2) {
+    assert.equal(request.tools, undefined);
+    assert.equal(request.response_format.type, 'json_schema');
+    assert.ok(request.messages.some(({ content }) => typeof content === 'string' && content.includes('"policyRules"')));
+    const properties = request.response_format.json_schema.schema.properties;
+    assert.deepEqual(properties.policyReferences.items.enum, [fixture.policy.id + ':0', fixture.policy.id + ':1']);
+    for (const sourceId of fixture.required) {
+      assert.ok(properties.evidenceReferences.items.enum.includes(sourceId + '/0'));
+    }
   }
   const proposal = {
     decision: fixture.decision, category: fixture.category, tags: [fixture.category],
     reason: 'Scripted proposal for the deterministic tool and decision check.',
     eligibleMinor: fixture.decision === 'approve' ? fixture.expense.amountMinor :
       fixture.decision === 'decline' ? 0 : null,
-    policies: fixture.ruleIndex === undefined ? [] : [{ revisionId: fixture.policy.id, ruleIndex: fixture.ruleIndex }],
-    citations: fixture.required.map((sourceId) => ({
-      sourceId, quote: fixture.records.find(({ id }) => id === sourceId)?.text || fixture.web.description,
-    })),
+    policyReferences: fixture.ruleIndex === undefined ? [] : [fixture.policy.id + ':' + fixture.ruleIndex],
+    evidenceReferences: fixture.required.map((sourceId) => sourceId + '/0'),
   };
   return {
     id: 'fixture-' + step, created: 0, model: request.model,
     choices: [{ index: 0, finish_reason: toolCalls.length ? 'tool_calls' : 'stop',
-      message: { role: 'assistant', content: toolCalls.length ? null : JSON.stringify(proposal),
+      message: { role: 'assistant', content: toolCalls.length ? null :
+        step === 1 ? 'Investigation complete.' : JSON.stringify(proposal),
         ...(toolCalls.length && { tool_calls: toolCalls }) } }],
   };
 }
@@ -104,7 +113,10 @@ for (const fixture of cases) {
       });
       const report = JSON.parse(await readFile(output, 'utf8'));
       const decision = assessExpense(report, fixture.expense, [fixture.policy], fixture.records);
-      assert.equal(decision.decision, fixture.decision, decision.reason);
+      assert.equal(decision.decision, fixture.decision, JSON.stringify({
+        reason: decision.reason, proposal: report.decision, modelReason: report.reason,
+        policies: report.policies, citations: report.citations,
+      }));
       if (fixture.ruleIndex !== undefined) {
         assert.ok(report.policies.some(({ revisionId, ruleIndex }) =>
           revisionId === fixture.policy.id && ruleIndex === fixture.ruleIndex), 'Expected a citation to the controlling rule.');
