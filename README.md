@@ -23,7 +23,13 @@ Local mode uses a sample-rule validator.
 3. Answer the conflict question with “Only food qualifies, excluding alcohol.” Publish after the new review clears.
 4. Edit the published policy and check **Published revision** to see the version that remains active. Use **Revision history** to read earlier drafts and clarifications.
 
-## Submit an expense
+## Reimbursements
+
+Select **Reimbursements** in the app header or open [the reimbursement form](http://127.0.0.1:3000/reimbursements/). Use the included receipt or upload an image, enter a USD amount, and choose a category. MongoDB stores the original receipt and expense details. **Your expenses** shows the latest 50 saved submissions.
+
+The [frontend launcher](reimbusement-mock-server/frontend/README.md) can start the app on the original preview port, `4173`. Older browser-only entries appear with a **Demo only** label on the origin where they were created and stay in that browser.
+
+### Submit an expense through the API
 
 Send a multipart request with a PNG or JPEG receipt up to 5 MiB and 24 megapixels. The categories are `wellness`, `gym`, and `education`. To supply an amount, use a positive integer in `amount_cents` and optionally include `currency=USD`.
 

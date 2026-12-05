@@ -202,23 +202,38 @@ function json(res, data, status = 200) {
 }
 
 const assets = new Map(await Promise.all([
-  ['/', 'index.html', 'text/html'], ['/app.js', 'app.js', 'text/javascript'],
-  ['/style.css', 'style.css', 'text/css'],
-].map(async ([route, file, type]) => [route, { type, body: await readFile(new URL('./public/' + file, import.meta.url)) }])));
+  ['/', './public/index.html', 'text/html'],
+  ['/app.js', './public/app.js', 'text/javascript'],
+  ['/style.css', './public/style.css', 'text/css'],
+  ['/navigation.css', './public/navigation.css', 'text/css'],
+  ['/reimbursements/', './reimbusement-mock-server/frontend/index.html', 'text/html'],
+  ['/reimbursements/app.js', './reimbusement-mock-server/frontend/app.js', 'text/javascript'],
+  ['/reimbursements/styles.css', './reimbusement-mock-server/frontend/styles.css', 'text/css'],
+  ['/reimbursements/samples/forma-athletics.png', './reimbusement-mock-server/frontend/samples/forma-athletics.png', 'image/png'],
+].map(async ([route, file, type]) => [route, { type, body: await readFile(new URL(file, import.meta.url)) }])));
 
+const contentSecurityPolicy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'";
 const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy', contentSecurityPolicy);
   try {
-    const path = new URL(req.url, 'http://localhost').pathname;
+    const { pathname: path, search } = new URL(req.url, 'http://localhost');
     if (req.method === 'GET' && path === '/favicon.ico') {
       res.writeHead(204);
       return res.end();
     }
+    if (req.method === 'GET' && path === '/reimbursements') {
+      res.writeHead(308, { Location: '/reimbursements/' + search });
+      return res.end();
+    }
     const asset = assets.get(path);
     if (req.method === 'GET' && asset) {
-      res.writeHead(200, { 'Content-Type': asset.type + '; charset=utf-8' });
+      if (path === '/reimbursements/') {
+        res.setHeader('Content-Security-Policy', contentSecurityPolicy + "; img-src 'self' blob:");
+      }
+      const type = asset.type.startsWith('text/') ? asset.type + '; charset=utf-8' : asset.type;
+      res.writeHead(200, { 'Content-Type': type });
       return res.end(asset.body);
     }
     if (await handleExpense(req, res, path)) return;

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f7f1">
+  <title>Baskin – Reimbursements</title>
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="/navigation.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="site-brand" href="/"><span class="site-mark" aria-hidden="true">B</span>Baskin</a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="/">Policies</a>
+        <a href="/reimbursements/" aria-current="page">Reimbursements</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div class="intro">
+      <div>
+        <h1>Submit an expense</h1>
+        <p>Upload a receipt, enter the amount, and choose a category.</p>
+      </div>
+      <a class="text-button" href="#expenses-heading">Your expenses <span aria-hidden="true">↓</span></a>
+    </div>
+
+    <div class="workspace">
+      <section class="panel expense-panel" aria-label="Expense submission">
+        <form id="expense-form" novalidate>
+          <div class="receipt-field">
+            <div class="field-heading">
+              <h2>Receipt</h2>
+              <button id="use-sample" class="text-button" type="button">Use sample receipt <span aria-hidden="true">↗</span></button>
+            </div>
+            <input id="receipt" type="file" accept="image/png,image/jpeg" hidden aria-label="Receipt image">
+            <div id="drop-area" class="drop-area">
+              <span class="upload-icon" aria-hidden="true">↑</span>
+              <div>
+                <div class="drop-title">Drag your receipt here</div>
+                <div class="drop-hint">PNG or JPEG up to 5 MiB</div>
+              </div>
+              <button id="choose-file" class="secondary" type="button">Choose file</button>
+            </div>
+            <div id="file-summary" class="file-summary" hidden>
+              <span id="file-name"></span>
+              <div class="file-actions">
+                <a class="text-button preview-link" href="#preview-heading">View preview</a>
+                <button id="remove-file" class="text-button" type="button">Remove</button>
+              </div>
+            </div>
+            <span id="receipt-status" class="sr-only" aria-live="polite"></span>
+          </div>
+
+          <div class="amount-field">
+            <label for="amount">Amount</label>
+            <div class="amount-control">
+              <span aria-hidden="true">$</span>
+              <input id="amount" name="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-describedby="amount-currency" required>
+              <span id="amount-currency">USD</span>
+            </div>
+          </div>
+
+          <fieldset id="categories">
+            <legend>Category</legend>
+            <div class="choices">
+              <label class="choice">
+                <input type="radio" name="category" value="wellness" required>
+                <span class="choice-icon wellness-icon" aria-hidden="true">✳</span>
+                <span>Wellness</span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="category" value="gym">
+                <span class="choice-icon gym-icon" aria-hidden="true"><i></i></span>
+                <span>Gym</span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="category" value="education">
+                <span class="choice-icon education-icon" aria-hidden="true"><i></i></span>
+                <span>Education</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <p id="form-error" class="form-error" role="alert" hidden></p>
+          <div class="form-footer">
+            <span>Your receipt is uploaded when you submit.</span>
+            <button id="submit-expense" class="primary" type="submit">
+              <span id="submit-label">Submit expense</span><span aria-hidden="true">→</span>
+            </button>
+          </div>
+        </form>
+
+        <div id="confirmation" class="confirmation" hidden>
+          <span class="success-icon" aria-hidden="true">✓</span>
+          <h2>Expense submitted</h2>
+          <p>Your receipt and expense details were saved.</p>
+          <dl>
+            <div><dt>Amount</dt><dd id="confirmation-amount"></dd></div>
+            <div><dt>Category</dt><dd id="confirmation-category"></dd></div>
+            <div><dt>Expense ID</dt><dd id="confirmation-id"></dd></div>
+          </dl>
+          <div class="confirmation-actions">
+            <button id="new-expense" class="primary" type="button">Submit another <span aria-hidden="true">→</span></button>
+            <a class="text-button" href="#expenses-heading">View your expenses <span aria-hidden="true">↓</span></a>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel preview-panel" aria-labelledby="preview-heading">
+        <h2 id="preview-heading" tabindex="-1">Receipt preview</h2>
+        <div id="preview-stage" class="preview-stage">
+          <div id="preview-placeholder" class="preview-placeholder">
+            <div class="paper-stack" aria-hidden="true">
+              <div class="paper-back"></div>
+              <div class="paper-front">
+                <i class="paper-logo"></i>
+                <i class="paper-line"></i>
+                <i class="paper-line short"></i>
+                <i class="paper-rule"></i>
+                <i class="paper-line"></i>
+                <i class="paper-line short"></i>
+                <i class="paper-total"></i>
+              </div>
+            </div>
+            <p>Your receipt will appear here.</p>
+          </div>
+          <img id="receipt-image" alt="Preview of your receipt" hidden>
+        </div>
+        <div id="preview-details" class="preview-details" hidden>
+          <span id="preview-name"></span>
+          <span id="preview-size"></span>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel history" aria-labelledby="expenses-heading">
+      <div class="history-heading">
+        <h2 id="expenses-heading" tabindex="-1">Your expenses</h2>
+        <span id="expenses-count" hidden></span>
+      </div>
+      <p id="expenses-loading" class="history-message" role="status" hidden>Loading expenses…</p>
+      <div id="expenses-error" class="history-error" hidden>
+        <p id="expenses-error-message" role="status"></p>
+        <button id="retry-expenses" class="text-button" type="button">Retry</button>
+      </div>
+      <p id="expenses-empty" class="history-message" hidden>Your submitted expenses will appear here.</p>
+      <div id="expenses-table-wrap" hidden>
+        <table class="history-table" aria-labelledby="expenses-heading">
+          <thead>
+            <tr>
+              <th scope="col">Expense</th>
+              <th scope="col" class="expense-amount">Amount</th>
+              <th scope="col">Submitted</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody id="expenses-body"></tbody>
+        </table>
+      </div>
+      <p id="expenses-limit" class="history-message" hidden>Showing the latest 50 saved expenses.</p>
+      <p id="expenses-legacy-note" class="history-message" hidden>Demo entries are stored in this browser.</p>
+    </section>
+  </main>
+</body>
+</html>
