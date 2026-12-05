@@ -14,18 +14,38 @@
   <header class="site-header">
     <div class="site-header-inner"><a class="site-brand" href="/"><span class="site-mark" aria-hidden="true">B</span>Baskin</a></div>
   </header>
-  <main class="shell login">
+  <main class="shell">
     <div class="intro"><h1 id="login-heading">Sign in</h1></div>
-    <section class="panel editor" aria-labelledby="login-heading">
-      <form id="login-form">
-        <label for="username">Username</label>
-        <input id="username" name="username" autocomplete="username" maxlength="64" required>
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
-        <p id="login-error" role="alert" hidden></p>
-        <button class="primary" type="submit">Sign in <span aria-hidden="true">→</span></button>
-      </form>
-    </section>
+    <div class="workspace">
+      <section class="panel editor" aria-labelledby="login-heading">
+        <form id="login-form">
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" maxlength="64" required>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+          <p id="login-error" class="form-error" role="alert" hidden></p>
+          <div class="form-footer">
+            <button class="primary" type="submit">Sign in <span aria-hidden="true">→</span></button>
+          </div>
+        </form>
+      </section>
+      <div class="panel preview-panel login-preview" aria-hidden="true">
+        <div class="preview-stage">
+          <div class="paper-stack">
+            <div class="paper-back"></div>
+            <div class="paper-front">
+              <i class="paper-logo"></i>
+              <i class="paper-line"></i>
+              <i class="paper-line short"></i>
+              <i class="paper-rule"></i>
+              <i class="paper-line"></i>
+              <i class="paper-line short"></i>
+              <i class="paper-total"></i>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </main>
 </body>
 </html>

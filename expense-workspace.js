@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-export async function withExpenseWorkspace({ storage, root, published, evidence }, run) {
+export async function withExpenseWorkspace({ storage, root, published, evidence, receiptImage }, run) {
   const prefix = root + 'expense-workspaces/' + randomUUID();
   const records = [
     ...published.map((policy) => ({
@@ -29,6 +29,7 @@ export async function withExpenseWorkspace({ storage, root, published, evidence 
     ...byFile.map(({ record, descriptor }) => [prefix + '/' + descriptor.path, record]),
     [prefix + '/catalog.json', manifest],
   ];
+  const receiptPath = prefix + '/receipt-image';
   try {
     // Batch the staging writes and wait for all in-flight writes before cleaning up.
     for (let index = 0; index < writes.length; index += 12) {
@@ -37,10 +38,11 @@ export async function withExpenseWorkspace({ storage, root, published, evidence 
       const failure = staged.find(({ status }) => status === 'rejected');
       if (failure) throw failure.reason;
     }
+    if (receiptImage) await storage.writeBytes(receiptPath, receiptImage);
     return await run([{ disk: storage.diskId, path: '/context', subdirectory: prefix, readOnly: true }]);
   } finally {
     try {
-      await storage.removeMany(writes.map(([name]) => name));
+      await storage.removeMany([...writes.map(([name]) => name), ...(receiptImage ? [receiptPath] : [])]);
     } catch (error) {
       console.error('Could not remove expense workspace', error.name);
     }

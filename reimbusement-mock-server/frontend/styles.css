@@ -143,52 +143,6 @@ legend { padding: 0; margin-bottom: 11px; }
   background: linear-gradient(90deg, transparent calc(50% - .5px), currentColor 0 calc(50% + .5px), transparent 0);
 }
 
-.paper-stack { width: 134px; height: 151px; position: relative; }
-
-.paper-back, .paper-front {
-  position: absolute;
-  width: 88px;
-  height: 124px;
-  border-radius: 5px;
-  box-shadow: 0 9px 17px #3d5b361b;
-}
-
-.paper-back {
-  left: 15px;
-  top: 13px;
-  background: #dce7d6;
-  border: 1px solid #d0dec9;
-  transform: rotate(-13deg);
-}
-
-.paper-front {
-  display: grid;
-  align-content: start;
-  justify-items: start;
-  gap: 7px;
-  right: 13px;
-  top: 9px;
-  background: #fffef8;
-  border: 1px solid #e6ebdf;
-  padding: 13px 11px;
-  transform: rotate(9deg);
-}
-
-.paper-front i { display: block; }
-
-.paper-logo {
-  width: 15px;
-  height: 15px;
-  border: 4px solid #c2d6bd;
-  border-radius: 4px;
-  margin-bottom: 1px;
-}
-
-.paper-line { width: 91%; height: 3px; background: #d8e2d3; border-radius: 3px; }
-.paper-line.short { width: 65%; }
-.paper-rule { width: 100%; border-top: 1px dashed #d1ddca; }
-.paper-total { width: 29px; height: 5px; background: #a8c2a4; border-radius: 3px; justify-self: end; }
-
 #receipt-image {
   display: block;
   max-width: calc(100% - 40px);

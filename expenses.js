@@ -29,7 +29,7 @@ function unsupportedImage() {
   fail(415, 'unsupported_media_type', 'Upload a PNG or JPEG receipt with a matching media type.');
 }
 
-async function readForm(req) {
+export async function readForm(req) {
   const contentType = req.headers['content-type'] ?? '';
   if (!/^multipart\/form-data(?:\s*;|$)/i.test(contentType)) {
     fail(415, 'unsupported_media_type', 'Send a multipart form with a receipt and category.');
@@ -68,7 +68,7 @@ function expenseAmount(form) {
   return { amount_cents: Number(amount), currency: 'USD' };
 }
 
-async function readReceipt(form) {
+export async function readReceipt(form) {
   const files = form.getAll('receipt');
   const [file] = files;
   if (files.length !== 1 || !(file instanceof File) || !file.size) {

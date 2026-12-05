@@ -1,4 +1,5 @@
 import { activeUser } from './session.js';
+import { mountReceipt } from './receipt.js';
 
 const $ = (id) => document.getElementById(id);
 const user = await activeUser;
@@ -9,6 +10,8 @@ let selectedId = null;
 let submittedId = null;
 let submitKey;
 let busy = false;
+let receiptFile = null;
+let checkingReceipt = false;
 const labels = { queued: 'Reviewing', needs_review: 'Needs review', approved: 'Approved', declined: 'Declined' };
 const submittedDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
@@ -26,10 +29,11 @@ function notice(message = '', error = false) {
 }
 
 async function request(path, method = 'GET', body, key) {
+  const multipart = body instanceof FormData;
   const response = await fetch(base + path, {
     method,
-    ...(body && { body: JSON.stringify(body), headers: {
-      'Content-Type': 'application/json', ...(key && { 'Idempotency-Key': key }),
+    ...(body && { body: multipart ? body : JSON.stringify(body), headers: {
+      ...(!multipart && { 'Content-Type': 'application/json' }), ...(key && { 'Idempotency-Key': key }),
     } }),
   });
   const payload = await response.json();
@@ -44,10 +48,13 @@ const money = (amount, currency) => typeof amount === 'number' && currency ?
   format(currency).format(amount / (10 ** precision(currency))) : 'Unavailable';
 
 function minorUnits(amount, currency) {
-  const match = amount.match(/^(\d+)(?:\.(\d+))?$/);
+  const match = amount.match(/^(\d*)(?:\.(\d+))?$/);
   const places = precision(currency);
-  if (!match || (match[2]?.length || 0) > places) throw new Error('Enter a valid amount for ' + currency + '.');
-  return Number(match[1] + (match[2] || '').padEnd(places, '0'));
+  const minor = match && Number(match[1] + (match[2] || '').padEnd(places, '0'));
+  if (!match || (match[2]?.length || 0) > places || !Number.isSafeInteger(minor) || minor <= 0) {
+    throw new Error('Enter a valid amount for ' + currency + '.');
+  }
+  return minor;
 }
 
 function status(entry) {
@@ -129,9 +136,18 @@ function detail(entry) {
   for (const value of [entry.expense?.department, entry.expense?.memo]) {
     if (value) panel.append(el('p', value, 'pre'));
   }
-  if (entry.expense?.receiptText) {
+  if (entry.receipt || entry.expense?.receiptText) {
     const receipt = el('details');
-    receipt.append(el('summary', 'Receipt details'), el('p', entry.expense.receiptText, 'pre'));
+    receipt.append(el('summary', entry.receipt ? 'View receipt' : 'Receipt details'));
+    if (entry.receipt) {
+      const preview = el('img', '', 'saved-receipt');
+      preview.alt = 'Uploaded receipt';
+      receipt.addEventListener('toggle', () => {
+        if (receipt.open && !preview.hasAttribute('src')) preview.src = base + '/' + entry.id + '/receipt';
+      });
+      receipt.append(preview);
+    }
+    if (entry.expense?.receiptText) receipt.append(el('p', entry.expense.receiptText, 'pre'));
     panel.append(receipt);
   }
   const report = entry.report;
@@ -243,38 +259,57 @@ $('new-expense').addEventListener('click', () => {
   notice();
   $('confirmation').hidden = true;
   $('expense-form').hidden = false;
-  renderReceipt('');
-  $('receipt').focus();
+  receiptUpload.clear();
+  $('choose-file').focus();
 });
 $('view-submission').addEventListener('click', () => {
   const entry = entries.find(({ id }) => id === submittedId);
   if (entry) selectExpense(entry);
 });
 
-function renderReceipt(text) {
-  const excerpt = text.trim();
-  $('receipt-preview').textContent = excerpt;
-  $('receipt-preview').hidden = !excerpt;
-  $('receipt-empty').hidden = !!excerpt;
+function submissionError(message) {
+  $('submission-error').textContent = message;
+  $('submission-error').hidden = !message;
 }
 
-$('receipt').addEventListener('input', (event) => renderReceipt(event.target.value));
+const receiptUpload = mountReceipt({
+  onChange(file) {
+    receiptFile = file;
+    if (!busy) submitKey = undefined;
+  },
+  onError: submissionError,
+  onChecking(value) {
+    checkingReceipt = value;
+    $('submit').disabled = checkingReceipt || busy;
+  },
+});
+
 $('expense-form').addEventListener('input', () => { if (!busy) submitKey = undefined; });
 $('expense-form').addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (busy) return;
+  if (busy || checkingReceipt) return;
   busy = true;
   notice();
-  $('submission-error').hidden = true;
+  submissionError('');
   const form = event.currentTarget;
   const data = Object.fromEntries(new FormData(form));
-  $('submit').disabled = true;
+  receiptUpload.setDisabled(true);
   try {
+    if (!receiptFile && !data.receiptText.trim()) {
+      $('choose-file').focus();
+      throw new Error('Attach a receipt or enter the itemized receipt text.');
+    }
     data.currency = data.currency.toUpperCase();
     data.amountMinor = minorUnits(data.amount.trim(), data.currency);
     delete data.amount;
     submitKey ??= crypto.randomUUID();
-    const { expense } = await request('', 'POST', data, submitKey);
+    let body = data;
+    if (receiptFile) {
+      body = new FormData();
+      for (const [name, value] of Object.entries(data)) body.append(name, String(value));
+      body.append('receipt', receiptFile);
+    }
+    const { expense } = await request('', 'POST', body, submitKey);
     form.reset();
     submitKey = undefined;
     entries = [expense, ...entries.filter((item) => item.id !== expense.id)];
@@ -284,16 +319,16 @@ $('expense-form').addEventListener('submit', async (event) => {
     detail(null);
     $('confirmation-merchant').textContent = expense.expense.merchant;
     $('confirmation-amount').textContent = money(expense.expense.amountMinor, expense.expense.currency);
+    $('confirmation-category').textContent = data.categoryHint[0].toUpperCase() + data.categoryHint.slice(1);
     $('confirmation-id').textContent = expense.id;
     form.hidden = true;
     $('confirmation').hidden = false;
     $('confirmation-heading').focus();
   } catch (error) {
-    $('submission-error').textContent = error.message;
-    $('submission-error').hidden = false;
+    submissionError(error.message);
   } finally {
-    $('submit').disabled = false;
     busy = false;
+    receiptUpload.setDisabled(false);
   }
 });
 
@@ -322,9 +357,10 @@ if (user) {
   $('intake').hidden = reviewer;
   $('history-link').hidden = reviewer;
   $('expense-heading').textContent = reviewer ? 'Expense reviews' : 'Submit an expense';
+  $('expenses-link').textContent = reviewer ? 'Expense reviews' : 'Reimbursements';
   $('expense-description').textContent = reviewer ?
     'Filter submissions by status and open an expense to see its decision and evidence.' :
-    'Enter the receipt details, amount, and business purpose.';
+    'Upload a receipt, enter the amount, and choose a category.';
   $('inbox-heading').textContent = reviewer ? 'Expense inbox' : 'Your expenses';
   detail(null);
   void refresh();

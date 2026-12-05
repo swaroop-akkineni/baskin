@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { makeReviewer } from './review.js';
 import { makeStorage } from './storage.js';
 import { MongoClient } from 'mongodb';
-import { makeExpenseRoutes } from './expenses.js';
+import { makeExpenseRoutes, readForm, readReceipt } from './expenses.js';
 import { makeExpenses } from './expense-reviews.js';
 import { makeRampClient, rampEvent } from './ramp.js';
 import { canReview, makeAuth, readUsers } from './users.js';
@@ -236,9 +236,8 @@ const assets = new Map(await Promise.all([
   ['/style.css', './public/style.css', 'text/css'],
   ['/expenses', './public/expenses.html', 'text/html'],
   ['/expenses.js', './public/expenses.js', 'text/javascript'],
+  ['/receipt.js', './public/receipt.js', 'text/javascript'],
   ['/navigation.css', './public/navigation.css', 'text/css'],
-  ['/reimbursements/', './reimbusement-mock-server/frontend/index.html', 'text/html'],
-  ['/reimbursements/app.js', './reimbusement-mock-server/frontend/app.js', 'text/javascript'],
   ['/reimbursements/styles.css', './reimbusement-mock-server/frontend/styles.css', 'text/css'],
   ['/reimbursements/samples/forma-athletics.png', './reimbusement-mock-server/frontend/samples/forma-athletics.png', 'image/png'],
 ].map(async ([route, file, type]) => [route, { type, body: await readFile(new URL(file, import.meta.url)) }])));
@@ -246,7 +245,7 @@ const assets = new Map(await Promise.all([
 const contentSecurityPolicy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'";
 const publicAssets = new Set(['/login', '/login.js', '/theme.css', '/style.css', '/navigation.css']);
 function sendAsset(res, asset, path) {
-  if (path === '/reimbursements/') {
+  if (path === '/expenses') {
     res.setHeader('Content-Security-Policy', contentSecurityPolicy + "; img-src 'self' blob:");
   }
   const type = asset.type.startsWith('text/') ? asset.type + '; charset=utf-8' : asset.type;
@@ -297,7 +296,8 @@ const server = createServer(async (req, res) => {
     }
     const user = auth.user(req);
     if (!user) {
-      if (req.method === 'GET' && (assets.get(path)?.type === 'text/html' || path === '/reimbursements')) {
+      if (req.method === 'GET' && (assets.get(path)?.type === 'text/html' ||
+          path === '/reimbursements' || path === '/reimbursements/')) {
         const next = path === '/reimbursements' ? '/reimbursements/' : path;
         res.writeHead(303, { Location: '/login?next=' + encodeURIComponent(next) });
         return res.end();
@@ -309,10 +309,9 @@ const server = createServer(async (req, res) => {
       res.writeHead(303, { Location: '/expenses' });
       return res.end();
     }
-    if (path === '/reimbursements' || path.startsWith('/reimbursements/') ||
-        /^\/api\/(?:expenses|policies)(?:\/|$)/.test(path)) requireReviewer(user);
-    if (req.method === 'GET' && path === '/reimbursements') {
-      res.writeHead(308, { Location: '/reimbursements/' + search });
+    if (/^\/api\/(?:expenses|policies)(?:\/|$)/.test(path)) requireReviewer(user);
+    if (req.method === 'GET' && (path === '/reimbursements' || path === '/reimbursements/')) {
+      res.writeHead(303, { Location: '/expenses' + search });
       return res.end();
     }
     const asset = assets.get(path);
@@ -333,13 +332,30 @@ const server = createServer(async (req, res) => {
       if (req.method === 'GET') return json(res, { mode: storage.mode, expenses: expenses.list(user) });
       if (req.method === 'POST') {
         if (canReview(user)) fail(403, 'Use a submitter account to submit an expense.');
-        const result = await expenses.submitManual(await readBody(req), req.headers['idempotency-key'], user);
+        let data;
+        let receipt;
+        if (/^multipart\/form-data(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
+          const form = await readForm(req);
+          receipt = await readReceipt(form);
+          data = {
+            amountMinor: Number(form.get('amountMinor')), currency: form.get('currency'),
+            merchant: form.get('merchant'), memo: form.get('memo'), categoryHint: form.get('categoryHint'),
+            department: form.get('department'), receiptText: form.get('receiptText'),
+          };
+        } else data = await readBody(req);
+        const result = await expenses.submitManual(data, req.headers['idempotency-key'], user, receipt);
         return json(res, result, 202);
       }
     }
-    const expenseRoute = path.match(/^\/api\/expense-reviews\/([a-f0-9]{32})(?:\/(decision|retry))?$/);
+    const expenseRoute = path.match(/^\/api\/expense-reviews\/([a-f0-9]{32})(?:\/(decision|retry|receipt))?$/);
     if (expenseRoute) {
       const [, id, action] = expenseRoute;
+      if (action === 'receipt' && req.method === 'GET') {
+        const receipt = await expenses.getReceipt(id, user);
+        if (!receipt) fail(404, 'Receipt not found.');
+        res.writeHead(200, { 'Content-Type': receipt.contentType });
+        return res.end(receipt.bytes);
+      }
       if (!action && req.method === 'GET') {
         const expense = expenses.get(id, user);
         if (!expense) fail(404, 'Expense not found.');

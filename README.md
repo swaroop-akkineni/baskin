@@ -12,7 +12,7 @@ With Docker running and Docker Compose installed, start the app and MongoDB from
 
 Open [Policy Studio](http://127.0.0.1:3000). The expense API is available at the same address. The script waits for both services to be ready. Use `PORT=3100 ./start.sh` to change the host port and `docker compose down` to stop the app. Separate Docker volumes preserve local policies and expenses between runs.
 
-For a host run with Node.js 24, use `npm ci` and `npm start`. Local policies use JSON files under `.data/`. The expense API uses MongoDB at `mongodb://127.0.0.1:27017` and database `reimbursement_mock` by default. Set `MONGODB_URI` and `MONGODB_DATABASE` in the environment or `.env` to use another instance.
+For a host run with Node.js 24, use `npm ci` and `npm start`. Local policies use JSON files under `.data/`. The legacy reimbursement API uses MongoDB at `mongodb://127.0.0.1:27017` and database `reimbursement_mock` by default. Set `MONGODB_URI` and `MONGODB_DATABASE` in the environment or `.env` to use another instance.
 
 ## Create the first accounts
 
@@ -20,7 +20,7 @@ Baskin has two roles. **Submitters** can enter expenses and see their own
 outcomes, including Ramp expenses linked to their accounts. **Reviewers** can
 create, review, publish, and archive policies. They can filter across all
 expense review statuses, see the submitter, retry pending cases, and resolve
-them with a note. The legacy MongoDB reimbursement page is reviewer-only.
+them with a note. The legacy MongoDB reimbursement API is reviewer-only.
 
 Create a reviewer and a submitter from the repository root. Each command reads
 a password of at least 12 characters from standard input. In Bash or Zsh, the
@@ -61,11 +61,18 @@ Local mode uses a sample-rule validator.
 
 ## Reimbursements
 
-Select **Reimbursements** in the app header or open [the reimbursement form](http://127.0.0.1:3000/reimbursements/). Use the included receipt or upload an image, enter a USD amount, and choose a category. MongoDB stores the original receipt and expense details. **Your expenses** shows the latest 50 saved submissions.
+Submitters land on [the reimbursement form](http://127.0.0.1:3000/expenses)
+after signing in. The older `/reimbursements/` link opens this same screen.
+Upload a PNG or JPEG receipt, use the sample, or provide itemized text. Enter
+the amount and category, then view the status under **Your expenses**.
+Reviewers use the same route for the review inbox.
 
-The [frontend launcher](reimbusement-mock-server/frontend/README.md) can start the app on the original preview port, `4173`. Older browser-only entries appear with a **Demo only** label on the origin where they were created and stay in that browser.
+In Archil mode, new uploads are stored with the expense in Archil. The reviewer
+and submitter can open the saved receipt. The agent can transcribe the receipt
+in its sandbox when the model supports image input. If transcription is
+unavailable, reviewers can still inspect the original image.
 
-### Submit an expense through the API
+### Legacy MongoDB reimbursement API
 
 Send a multipart request with a PNG or JPEG receipt up to 5 MiB and 24 megapixels. The categories are `wellness`, `gym`, and `education`. To supply an amount, use a positive integer in `amount_cents` and optionally include `currency=USD`.
 
@@ -88,7 +95,7 @@ Run one app server per organization and disk catalog. The server binds to loopba
 
 The app server uses Archil's S3-compatible object API for the catalog, revisions, and reviews. It starts an independent sandbox per review and uploads the input snapshot into the sandbox's own Archil-backed filesystem. The worker returns cited findings and extracted rules. The server checks them, stores the result, and deletes the sandbox. Pending reviews are recorded in the catalog and requeued on server restart. Each publish checks that the review matches the draft and current published policy set.
 
-Expense intake uses MongoDB independently of the policy store. Give each organization its own `MONGODB_DATABASE` when several app instances share a MongoDB deployment. Ramp intake and the expense review inbox use the Archil-backed review workflow described below.
+The legacy MongoDB reimbursement API remains available for older records. New app submissions and Ramp intake use the Archil-backed review workflow described below.
 
 ## Customize the review agent
 
@@ -214,4 +221,4 @@ With no `ARCHIL_DISK_ID`, it creates and removes a disposable disk. With a
 configured disk ID, it removes only the eval's own staged objects. Live eval
 logs show sandbox creation, readiness, and cleanup for each case.
 
-Manual JSON review submissions use `POST /api/expense-reviews`. The multipart reimbursement API stays at `/api/expenses`. Review decisions are saved in Baskin and do not initiate payments or write back to Ramp.
+New review submissions use `POST /api/expense-reviews` with JSON for text-only expenses or multipart form data for image receipts. The legacy multipart API remains at `/api/expenses`. Review decisions are saved in Baskin and do not initiate payments or write back to Ramp.

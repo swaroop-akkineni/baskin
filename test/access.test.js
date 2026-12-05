@@ -3,7 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -61,10 +61,11 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   });
 
   async function request(path, { cookie, status = 200, body, method = 'GET', headers = {} } = {}) {
+    const multipart = body instanceof FormData;
     const response = await fetch(base + path, {
       method, redirect: 'manual',
-      headers: { ...(cookie && { Cookie: cookie }), ...(body !== undefined && { 'Content-Type': 'application/json' }), ...headers },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
+      headers: { ...(cookie && { Cookie: cookie }), ...(body !== undefined && !multipart && { 'Content-Type': 'application/json' }), ...headers },
+      ...(body !== undefined && { body: multipart ? body : JSON.stringify(body) }),
     });
     assert.equal(response.status, status, await response.clone().text());
     return response;
@@ -97,6 +98,7 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   const reviewer = await signIn('reviewer');
   const alice = await signIn('alice');
   const bobby = await signIn('bobby');
+  assert.equal((await request('/reimbursements/', { cookie: alice, status: 303 })).headers.get('location'), '/expenses');
   await request('/api/policies', { cookie: alice, status: 403 });
   await request('/api/policies', { cookie: alice, method: 'POST', body: {}, status: 403 });
   await request('/api/expenses', { cookie: alice, status: 403 });
@@ -147,6 +149,32 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   assert.equal(declined.status, 'declined');
   assert.equal(declined.justification.text, reviewerNote);
   assert.equal(declined.agentNote.text, aliceExpense.agentNote.text);
+
+  const image = await readFile(new URL('../reimbusement-mock-server/frontend/samples/forma-athletics.png', import.meta.url));
+  const form = new FormData();
+  form.append('receipt', new Blob([image], { type: 'image/png' }), 'sample.png');
+  form.append('merchant', 'Receipt upload');
+  form.append('categoryHint', 'gym');
+  form.append('amountMinor', '1000');
+  form.append('currency', 'USD');
+  const upload = async (expectedDuplicate = false) => {
+    const response = await request(inbox, {
+      cookie: alice, method: 'POST', body: form, status: 202, headers: { 'Idempotency-Key': 'receipt-demo' },
+    });
+    const payload = await response.json();
+    assert.equal(payload.duplicate, expectedDuplicate);
+    return payload.expense;
+  };
+  const uploaded = await upload();
+  assert.equal(uploaded.id, (await upload(true)).id);
+  assert.deepEqual(uploaded.receipt, { contentType: 'image/png', sizeBytes: image.length });
+  const receiptPath = inbox + '/' + uploaded.id + '/receipt';
+  await request(receiptPath, { cookie: bobby, status: 404 });
+  for (const cookie of [alice, reviewer]) {
+    const receipt = await request(receiptPath, { cookie });
+    assert.equal(receipt.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await receipt.arrayBuffer()), image);
+  }
 
   async function sendRamp(id) {
     const body = { id: randomUUID(), type: 'transactions.cleared', business_id: businessId, object: { id } };

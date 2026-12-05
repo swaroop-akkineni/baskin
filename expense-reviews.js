@@ -25,7 +25,7 @@ function manualExpense(input, employeeReference) {
     merchant: inputText(input, 'merchant', 160, true), currency: input.currency, amountMinor: input.amountMinor,
     memo: inputText(input, 'memo', 2000), receiptText: inputText(input, 'receiptText', 8000),
     department: inputText(input, 'department', 120),
-    employeeReference, categoryHint: '',
+    employeeReference, categoryHint: inputText(input, 'categoryHint', 80),
   };
 }
 
@@ -77,6 +77,7 @@ function currentJustification(entry) {
 export async function makeExpenses({ storage, org, serialize, getPolicies, getPolicyVersion, ramp, auth }) {
   const root = 'orgs/' + org + '/';
   const stateKey = root + 'expenses/state.json';
+  const receiptKey = (id) => root + 'expenses/receipts/' + id;
   const budgets = budgetConfig(process.env.EXPENSE_BUDGETS_JSON, storage.mode);
   const lookupContext = makeContextConnectors();
   let entries = await storage.read(stateKey) || {};
@@ -89,10 +90,11 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
     const owner = ownerOf(entry);
     const justification = currentJustification(entry);
     if (canReview(user)) return { ...entry, justification, submittedBy: owner ? auth.getUser(owner)?.name || null : null };
-    const { id, status, approvedMinor, submittedAt, reviewedAt, expense, report, agentNote } = entry;
+    const { id, status, approvedMinor, submittedAt, reviewedAt, expense, report, agentNote, receipt } = entry;
     return {
       id, status, approvedMinor, submittedAt, reviewedAt, justification, agentNote,
       source: { kind: entry.source.kind },
+      ...(receipt && { receipt: { contentType: receipt.contentType, sizeBytes: receipt.sizeBytes } }),
       expense: expense && {
         merchant: expense.merchant, amountMinor: expense.amountMinor, currency: expense.currency,
         memo: expense.memo, receiptText: expense.receiptText,
@@ -149,10 +151,17 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
           id: 'expense-receipt', system: 'expense', title: 'Itemized receipt', text: expense.receiptText,
         }] : [])];
         const { employeeReference, rampUserId, receiptText, ...expenseSummary } = expense;
-        const input = { reviewId: entry.reviewId, expense: expenseSummary, contextStatus };
+        const receiptImage = entry.receipt && !expense.receiptText && storage.mode === 'archil' ?
+          await storage.readBytes(receiptKey(entry.id)) : null;
+        const input = { reviewId: entry.reviewId, expense: expenseSummary, contextStatus,
+          ...(receiptImage && { receiptContentType: entry.receipt.contentType }) };
         const raw = storage.mode === 'local' ? await run({ expense, published }) :
-          await withExpenseWorkspace({ storage, root, published, evidence }, (mounts) => run(input, mounts));
-        report = assessExpense(raw, expense, published, evidence);
+          await withExpenseWorkspace({ storage, root, published, evidence, receiptImage }, (mounts) => run(input, mounts));
+        const receiptExtract = receiptImage && typeof raw.receiptExtract === 'string' ? raw.receiptExtract.trim().slice(0, 4000) : '';
+        if (receiptExtract) {
+          evidence.push({ id: 'expense-receipt-image', system: 'expense', title: 'Text extracted from the receipt image', text: receiptExtract });
+        }
+        report = assessExpense(raw, receiptExtract ? { ...expense, receiptText: receiptExtract } : expense, published, evidence);
         agentNote = { text: report.reason, recommendation: report.decision };
         const unavailable = Object.entries(contextStatus).filter(([, status]) => status === 'unavailable');
         if (unavailable.length) {
@@ -204,18 +213,23 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
     });
   }
 
-  async function submit(id, source, expense, ownerId = null) {
+  async function submit(id, source, expense, ownerId = null, attachment = null) {
     return serialize(async () => {
+      const receipt = attachment && { contentType: attachment.content_type, sizeBytes: attachment.size_bytes,
+        digest: createHash('sha256').update(attachment.data).digest('hex') };
       const existing = entries[id];
       if (existing) {
-        if (source.kind === 'manual' && JSON.stringify(expense) !== JSON.stringify(existing.expense)) {
+        if (source.kind === 'manual' && (JSON.stringify(expense) !== JSON.stringify(existing.expense) ||
+            receipt?.digest !== existing.receipt?.digest)) {
           reject(409, 'The idempotency key belongs to a different expense.');
         }
         if (existing.status === 'queued') schedule(existing);
         return { expense: existing, duplicate: true };
       }
+      if (attachment) await storage.writeBytes(receiptKey(id), attachment.data);
       const entry = await save({
         id, source, expense, ownerId, reviewId: randomUUID(), status: 'queued', justification: queuedJustification,
+        ...(receipt && { receipt }),
         approvedMinor: 0, budgetBucket: null, submittedAt: new Date().toISOString(),
       });
       schedule(entry);
@@ -243,10 +257,16 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
       const entry = entries[id];
       return canSee(entry, user) ? view(entry, user) : null;
     },
-    async submitManual(input, idempotencyKey, user) {
+    async getReceipt(id, user) {
+      const entry = entries[id];
+      if (!canSee(entry, user) || !entry.receipt) return null;
+      const bytes = await storage.readBytes(receiptKey(id));
+      return bytes ? { bytes, contentType: entry.receipt.contentType } : null;
+    },
+    async submitManual(input, idempotencyKey, user, attachment) {
       if (idempotencyKey && !/^[\w-]{1,128}$/.test(idempotencyKey)) reject(400, 'Invalid idempotency key.');
       const result = await submit(idempotencyKey ? expenseId(['manual', user.id, idempotencyKey]) : expenseId([randomUUID()]),
-        { kind: 'manual' }, manualExpense(input, auth.employeeReference(user.id)), user.id);
+        { kind: 'manual' }, manualExpense(input, auth.employeeReference(user.id)), user.id, attachment);
       return { ...result, expense: view(result.expense, user) };
     },
     submitRamp(source) {
