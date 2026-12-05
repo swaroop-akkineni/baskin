@@ -88,7 +88,7 @@ textarea, select { font: inherit; }
   font-weight: 650;
 }
 
-.pill[data-state="questions"], .pill[data-state="needs_edit"], .pill[data-state="stale"], .pill[data-state="failed"],
+.pill[data-state="conflict"], .pill[data-state="needs_edit"], .pill[data-state="stale"], .pill[data-state="failed"],
 .expense-status[data-state="needs_review"] { color: #705534; background: #f5eee2; }
 .expense-status[data-state="declined"] { color: #862d27; background: #fff1ed; }
 .expense-status[data-state="queued"] { color: var(--muted); background: #f3edf3; }

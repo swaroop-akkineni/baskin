@@ -1,7 +1,6 @@
 import { exactConflict } from './agent/conflicts.js';
 import { makeSandboxWorker } from './sandbox.js';
 
-const MAX_POLICY_QUESTIONS = 4;
 const usable = (value) => typeof value === 'string' && value.trim().length > 0;
 const excerpts = (revision) => [revision.text, ...revision.answers.map(({ answer }) => answer)];
 const cited = (revision, quote) => usable(quote) && excerpts(revision).some((text) => text.includes(quote));
@@ -10,23 +9,19 @@ const invalid = (message) => Object.assign(new Error(message), { name: 'InvalidP
 const isConflictFinding = (finding) =>
   finding.kind === 'conflict' || (finding.kind === undefined && !!finding.related);
 
-export function capReviewQuestions(review) {
-  if (review?.findings?.length > MAX_POLICY_QUESTIONS) {
-    const conflicts = review.findings.filter(isConflictFinding);
-    const clarifications = review.findings.filter((finding) => !isConflictFinding(finding));
-    return { ...review, findings: [...conflicts, ...clarifications].slice(0, MAX_POLICY_QUESTIONS) };
-  }
-  return review;
-}
-
-export function finishClarificationReview(review) {
-  if (!review.rules.length) return review;
+export function conflictReview(review) {
+  if (!review || review.error) return review;
   return { ...review, findings: review.findings.filter(isConflictFinding) };
 }
 
+export function policyReviewStatus(review) {
+  if (review.error) return 'failed';
+  if (review.findings.length) return 'conflict';
+  return review.rules.length ? 'ready' : 'needs_edit';
+}
+
 function validateReview(review, { draft, published }) {
-  if (!Array.isArray(review?.rules) || !Array.isArray(review.findings) ||
-      (!review.rules.length && !review.findings.length)) throw invalid('Return at least one rule or clarification question.');
+  if (!Array.isArray(review?.rules) || !Array.isArray(review.findings)) throw invalid('Return rules and conflicts as arrays.');
   for (const rule of review.rules) {
     if (![rule.category, rule.audience].every(usable) || typeof rule.evidence !== 'string' ||
         (rule.requiresReceipt !== null && typeof rule.requiresReceipt !== 'boolean') ||
@@ -37,8 +32,8 @@ function validateReview(review, { draft, published }) {
     if (!cited(draft, rule.quote)) throw invalid('Copy each rule quote exactly from the draft or an answer, including punctuation.');
   }
   for (const finding of review.findings) {
-    if (![finding.question, finding.example].every(usable) || !cited(draft, finding.draftQuote)) {
-      throw invalid('Each question needs an example and an exact draft quote.');
+    if (![finding.description, finding.example].every(usable) || !cited(draft, finding.draftQuote)) {
+      throw invalid('Each conflict needs a description, an example, and an exact draft quote.');
     }
     if (finding.related !== null) {
       const policy = published.find(({ id }) => id === finding.related?.revisionId);
@@ -56,7 +51,7 @@ function validateReview(review, { draft, published }) {
       } else {
         review.findings.push({
           kind: 'conflict',
-          question: 'Should this expense category be allowed or denied for ' + rule.audience + '?',
+          description: 'Rules both allow and deny ' + rule.category + ' for ' + rule.audience + '.',
           example: 'An expense in ' + rule.category + ' submitted by someone in ' + rule.audience + '.',
           draftQuote: rule.quote,
           related: revision.id ? { revisionId: revision.id, quote: conflict.quote } : null,
@@ -64,7 +59,7 @@ function validateReview(review, { draft, published }) {
       }
     }
   }
-  return capReviewQuestions(review);
+  return conflictReview(review);
 }
 
 function demoDinnerCap(text) {
@@ -101,21 +96,12 @@ function demoReview({ draft, published }) {
     if (alcoholPolicy && !exclusion) {
       findings.push({
         kind: 'conflict',
-        question: 'Should the client dinner policy cover food only, excluding alcohol?',
+        description: 'The draft allows client dinners without excluding alcohol, which a published policy excludes.',
         example: 'A client dinner costs $80, including $15 of wine. Which charges qualify?',
         draftQuote: dinner,
         related: { revisionId: alcoholPolicy.id, quote: excerpts(alcoholPolicy).find(excludesAlcohol) },
       });
     }
-  }
-  if (!rules.length || (dinner && cap === undefined)) {
-    findings.push({
-      kind: 'clarification',
-      question: 'Can you restate this as a client dinner allowance or an alcohol exclusion for the demo?',
-      example: 'Client dinners are reimbursable up to $100, excluding alcohol.',
-      draftQuote: draft.text,
-      related: null,
-    });
   }
   return { rules, findings };
 }
@@ -137,15 +123,6 @@ export async function makeReviewer(mode) {
         feedback = error.message;
       }
     }
-    return {
-      rules: [],
-      findings: [{
-        kind: 'clarification',
-        question: 'Can you confirm exactly which expenses qualify and state any amount limit and its currency?',
-        example: 'Client dinners are reimbursable up to USD 60 per expense with an itemized receipt.',
-        draftQuote: input.draft.text.trim().slice(0, 300),
-        related: null,
-      }],
-    };
+    return { rules: [], findings: [] };
   };
 }

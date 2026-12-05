@@ -252,66 +252,39 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   await request(archivedPath + '/delete', { cookie: reviewer, method: 'POST', body: archivedRevision });
   await request(archivedPath, { cookie: reviewer, status: 404 });
 
-  await t.test('reviewers can answer only one round of up to four questions per draft', async () => {
-    const policyText = { title: 'Fitness', text: 'Fitness expenses are reimbursable.' };
-    const draftPolicy = await (await request('/api/policies', {
-      cookie: reviewer, method: 'POST', status: 201, body: policyText,
-    })).json();
-    const path = '/api/policies/' + draftPolicy.id;
-    const { review } = await waitFor(path, reviewer, 'questions');
-    const reviewFile = join(data, 'orgs', 'demo', 'policies', draftPolicy.id, 'reviews', review.id + '.json');
-    const findings = Array.from({ length: 6 }, (_, index) => ({
-      ...review.findings[0], question: `Does fitness expense ${index + 1} qualify?`,
-    }));
-    await writeFile(reviewFile, JSON.stringify({ ...review, findings }));
+  await t.test('policy validation states conflicts without asking questions', async () => {
+    const createDraft = async (title, text) => (await (await request('/api/policies', {
+      cookie: reviewer, method: 'POST', status: 201, body: { title, text },
+    })).json());
+    const excluded = await createDraft('Alcohol exclusion', 'Alcohol is never reimbursable.');
+    const excludedPath = '/api/policies/' + excluded.id;
+    await waitFor(excludedPath, reviewer, 'ready');
+    await request(excludedPath + '/publish', {
+      cookie: reviewer, method: 'POST', body: { revisionId: excluded.draftId },
+    });
 
-    const current = await (await request(path, { cookie: reviewer })).json();
-    assert.deepEqual(current.review.findings, findings.slice(0, 4));
-    const answers = ['Yes', 'No', 'Yes', 'No'];
-    const answered = await (await request(path + '/answer', {
-      cookie: reviewer, method: 'POST',
-      body: { ...policyText, revisionId: current.draftId, reviewId: current.reviewId, answers },
-    })).json();
-    assert.deepEqual(answered.draft.answers, findings.slice(0, 4).map(({ question }, index) => ({
-      question, answer: answers[index],
-    })));
-    const blocked = await waitFor(path, reviewer, 'needs_edit');
-    await request(path + '/answer', {
-      cookie: reviewer, method: 'POST', status: 409,
-      body: { ...policyText, revisionId: blocked.draftId, reviewId: blocked.reviewId, answers: ['Yes'] },
-    });
+    const meal = await createDraft('Meals', 'Client dinners are reimbursable up to $100.');
+    const path = '/api/policies/' + meal.id;
+    const conflict = await waitFor(path, reviewer, 'conflict');
+    assert.match(conflict.review.findings[0].description, /published policy excludes/);
+    assert.match(conflict.review.findings[0].related.quote, /never reimbursable/);
     await request(path + '/publish', {
-      cookie: reviewer, method: 'POST', status: 409, body: { revisionId: blocked.draftId },
+      cookie: reviewer, method: 'POST', body: { revisionId: conflict.draftId }, status: 409,
     });
-    await request(path + '/revalidate', {
-      cookie: reviewer, method: 'POST', body: { revisionId: blocked.draftId },
-    });
-    await waitFor(path, reviewer, 'needs_edit');
+    await request(path + '/answer', { cookie: reviewer, method: 'POST', body: {}, status: 404 });
+
     await request(path, {
       cookie: reviewer, method: 'PATCH',
-      body: { ...policyText, text: 'Gym membership fees are reimbursable with a receipt.', revisionId: blocked.draftId },
+      body: { title: 'Meals', text: 'Client dinners are reimbursable up to $100, excluding alcohol.', revisionId: conflict.draftId },
     });
-    const edited = await waitFor(path, reviewer, 'questions');
-    assert.deepEqual(edited.draft.answers, []);
-  });
+    const clear = await waitFor(path, reviewer, 'ready');
+    await request(path + '/publish', {
+      cookie: reviewer, method: 'POST', body: { revisionId: clear.draftId },
+    });
 
-  await t.test('resolved clarification answers publish the verified revision', async () => {
-    const policyText = { title: 'Client meal clarification', text: 'A reimbursement policy for meals at client meetings.' };
-    const draftPolicy = await (await request('/api/policies', {
-      cookie: reviewer, method: 'POST', status: 201, body: policyText,
-    })).json();
-    const path = '/api/policies/' + draftPolicy.id;
-    const current = await waitFor(path, reviewer, 'questions');
-    const submitted = await (await request(path + '/answer', {
-      cookie: reviewer, method: 'POST', body: {
-        ...policyText, revisionId: current.draftId, reviewId: current.reviewId,
-        answers: ['Client dinners are reimbursable up to $100, excluding alcohol.'],
-      },
-    })).json();
-    const result = await waitFor(path, reviewer, 'ready');
-    assert.equal(result.publishedId, submitted.draftId);
-    assert.equal(result.publishedBy, accounts[0].id);
-    assert.equal(result.publishedReviewId, result.reviewId);
+    const vague = await createDraft('Fitness', 'Various things may be reimbursable.');
+    const result = await waitFor('/api/policies/' + vague.id, reviewer, 'needs_edit');
+    assert.deepEqual(result.review.findings, []);
   });
 
   const logout = await request('/api/session', { cookie: alice, method: 'DELETE' });

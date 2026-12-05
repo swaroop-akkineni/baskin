@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { capReviewQuestions, finishClarificationReview, makeReviewer } from '../review.js';
+import { conflictReview, makeReviewer, policyReviewStatus } from '../review.js';
 
-test('policy validation caps clarification questions after checking published conflicts', async () => {
+test('policy validation states all conflicts with published policies', async () => {
   const review = await makeReviewer('local');
   const draft = { text: 'Client dinners are reimbursable up to $100.', answers: [] };
   const denial = 'Client dinners are ineligible.';
@@ -16,17 +16,15 @@ test('policy validation caps clarification questions after checking published co
   const result = await review({ draft, published });
   assert.equal(result.rules.length, 1);
   assert.deepEqual(result.findings.map(({ related }) => related.revisionId),
-    published.slice(0, 4).map(({ id }) => id));
+    published.map(({ id }) => id));
 });
 
 
-test('follow-up clarifications do not block verified rules after the first round', () => {
-  const question = { kind: 'clarification', question: 'Is there an optional receipt format?' };
-  const conflict = { kind: 'conflict', question: 'Which of the incompatible limits applies?' };
+test('saved reviews hide legacy clarification questions while retaining conflicts', () => {
+  const clarification = { kind: 'clarification', question: 'Which receipt format?' };
+  const conflict = { kind: 'conflict', description: 'Two rules allow and deny the same meal.' };
   const rules = [{ category: 'Client dinners' }];
-  assert.deepEqual(finishClarificationReview({ rules, findings: [question] }), { rules, findings: [] });
-  assert.deepEqual(finishClarificationReview({ rules, findings: [question, conflict] }), { rules, findings: [conflict] });
-  assert.deepEqual(finishClarificationReview({ rules: [], findings: [question] }), { rules: [], findings: [question] });
-  const capped = capReviewQuestions({ rules, findings: [...Array(4).fill(question), conflict] });
-  assert.equal(capped.findings[0], conflict);
+  assert.equal(policyReviewStatus(conflictReview({ rules, findings: [clarification] })), 'ready');
+  assert.deepEqual(conflictReview({ rules, findings: [clarification, conflict] }), { rules, findings: [conflict] });
+  assert.equal(policyReviewStatus(conflictReview({ rules: [], findings: [clarification] })), 'needs_edit');
 });

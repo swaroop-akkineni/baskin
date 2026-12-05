@@ -1,6 +1,6 @@
 # Baskin Policy Studio
 
-Create an expense policy in plain language, review the extracted rules and any conflicts, answer the validator's questions, and publish. Editing creates a new draft while the current published revision stays active. Archiving removes a policy from future reviews and preserves its history.
+Create an expense policy in plain language, review the extracted rules and any conflicts, and publish. Editing creates a new draft while the current published revision stays active. Archiving removes a policy from future reviews and preserves its history.
 
 ## Run the local app
 
@@ -68,12 +68,10 @@ Local mode uses a sample-rule validator.
 
 1. Create and publish **Alcohol exclusion** with the text “Alcohol is never reimbursable.”
 2. Create **Client dinners** with the text “Client dinners are reimbursable up to $100.”
-3. Answer the conflict question with “Only food qualifies, excluding alcohol.” Publish after the new review clears.
+3. If validation reports a conflict, edit the draft to say that only food qualifies, excluding alcohol. Save the draft and publish after validation clears.
 4. Edit the published policy and check **Published revision** to see the version that remains active. Use **Revision history** to read earlier drafts and clarifications.
 
-Each policy draft gets one round of clarification questions. Submitting answers
-publishes verified rules if there is no unresolved conflict. If rules conflict
-or no rules can be verified, edit the policy text and save a new draft.
+Validation reports policy conflicts directly. Edit and save the draft to resolve them.
 
 ## Reimbursements
 

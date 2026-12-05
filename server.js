@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { capReviewQuestions, finishClarificationReview, makeReviewer } from './review.js';
+import { conflictReview, makeReviewer, policyReviewStatus } from './review.js';
 import { loadCompanies } from './companies.js';
 import { MongoClient } from 'mongodb';
 import { makeExpenseRoutes, readForm, readReceipt } from './expenses.js';
@@ -172,14 +172,11 @@ async function createCompany({ storage, settings }) {
 
   async function runReview(entry, snapshot) {
     let review;
-    let answered = false;
     try {
       const draft = await storage.read(revisionKey(entry.id, entry.draftId));
       const published = await publishedPolicies(snapshot, entry.id);
       if (!draft) throw new Error('Missing draft');
-      answered = !!draft.answers?.length;
       review = await reviewPolicy({ reviewId: entry.reviewId, draft, published });
-      if (answered) review = finishClarificationReview(review);
     } catch (error) {
       console.error('Validation failed', entry.reviewId, error.name);
       review = { error: 'Validation failed. Retry this draft.' };
@@ -187,22 +184,19 @@ async function createCompany({ storage, settings }) {
     await serialize(async () => {
       const current = catalog.policies[entry.id];
       if (current?.reviewId !== entry.reviewId || current.archived) return;
-      const status = review.error ? 'failed' : review.findings.length ? (answered ? 'needs_edit' : 'questions') : 'ready';
+      const status = policyReviewStatus(review);
       await storage.write(reviewKey(entry.id, entry.reviewId), {
         ...review, id: entry.reviewId, revisionId: entry.draftId,
         publishedVersion: entry.reviewVersion,
       });
-      const result = { ...current, status };
-      const publish = status === 'ready' && current.publishAfterReviewBy &&
-        current.reviewVersion === catalog.publishedVersion;
-      await updateCatalog(publish ? publishedRevision(result, current.publishAfterReviewBy) : result, !!publish);
+      await updateCatalog({ ...current, status });
     });
   }
 
   function publishedRevision(entry, reviewerId) {
     const { publishAfterReviewBy, ...draft } = entry;
     return {
-      ...draft, publishedId: draft.draftId, publishedReviewId: draft.reviewId,
+      ...draft, status: 'ready', publishedId: draft.draftId, publishedReviewId: draft.reviewId,
       publishedAt: new Date().toISOString(), publishedBy: reviewerId,
     };
   }
@@ -237,8 +231,9 @@ async function createCompany({ storage, settings }) {
       entry.reviewId && entry.status !== 'queued' ? storage.read(reviewKey(entry.id, entry.reviewId)) : null,
     ]);
     const stale = !!review && review.publishedVersion !== snapshot.publishedVersion && entry.draftId !== entry.publishedId;
-    const status = entry.status === 'questions' && draft?.answers?.length ? 'needs_edit' : entry.status;
-    return { ...entry, status, draft, published, review: capReviewQuestions(review), stale };
+    const visibleReview = conflictReview(review);
+    const status = visibleReview ? policyReviewStatus(visibleReview) : entry.status;
+    return { ...entry, status, draft, published, review: visibleReview, stale };
   }
 
   async function mutate(entry, method, action, data, reviewer) {
@@ -255,13 +250,12 @@ async function createCompany({ storage, settings }) {
     }
     if (action === 'publish') {
       if (entry.draftId === entry.publishedId) fail(409, 'This revision is already published.');
-      if (entry.status !== 'ready') fail(409, 'Resolve the validation findings before publishing.');
       if (entry.reviewVersion !== catalog.publishedVersion) {
         fail(409, 'Published policies changed. Revalidate this draft.');
       }
-      const review = await storage.read(reviewKey(entry.id, entry.reviewId));
+      const review = conflictReview(await storage.read(reviewKey(entry.id, entry.reviewId)));
       if (!review || review.revisionId !== entry.draftId || review.publishedVersion !== catalog.publishedVersion ||
-          review.error || review.findings.length) fail(409, 'A clear review is required.');
+          policyReviewStatus(review) !== 'ready') fail(409, 'A clear review is required.');
       const published = publishedRevision(entry, reviewer.id);
       await updateCatalog(published, true);
       return details(published);
@@ -279,19 +273,7 @@ async function createCompany({ storage, settings }) {
     const previous = entry ? await storage.read(revisionKey(entry.id, entry.draftId)) : null;
     const title = field(data.title, 'Title', 120).trim();
     const text = field(data.text, 'Policy text', 10_000);
-    let answers = previous?.text === text ? previous.answers : [];
-    if (action === 'answer') {
-      if (previous.answers.length) fail(409, 'This draft already used its clarification round. Edit the policy text and save a new draft.');
-      const review = capReviewQuestions(await storage.read(reviewKey(entry.id, entry.reviewId)));
-      if (entry.status !== 'questions' || data.reviewId !== entry.reviewId ||
-          !Array.isArray(data.answers) || data.answers.length !== review?.findings.length) {
-        fail(409, 'Reload and answer the questions from the current review.');
-      }
-      if (previous.title !== title || previous.text !== text) fail(409, 'Save policy edits before answering.');
-      answers = review.findings.map(({ question }, index) => ({
-        question, answer: field(data.answers[index], 'Answer', 1500),
-      }));
-    }
+    const answers = previous?.text === text ? previous.answers : [];
     const policyId = entry?.id || randomUUID();
     const revision = {
       id: randomUUID(), parentId: previous?.id || null, title, text, answers,
@@ -300,7 +282,7 @@ async function createCompany({ storage, settings }) {
     const revisionIds = [revision.id, ...(entry?.revisionIds ?? (entry ? [entry.draftId] : []))];
     const next = queueReview({
       ...entry, id: policyId, title, draftId: revision.id, revisionIds, updatedAt: revision.createdAt,
-      publishAfterReviewBy: action === 'answer' ? reviewer.id : undefined,
+      publishAfterReviewBy: undefined,
     });
     await storage.write(revisionKey(policyId, revision.id), revision);
     await updateCatalog(next);
@@ -452,7 +434,7 @@ async function createCompany({ storage, settings }) {
       if (!revision) fail(404, 'Revision not found.');
       return json(res, revision);
     }
-    const match = path.match(/^\/api\/policies\/([0-9a-f-]{36})(?:\/(publish|revalidate|answer|delete))?$/);
+    const match = path.match(/^\/api\/policies\/([0-9a-f-]{36})(?:\/(publish|revalidate|delete))?$/);
     if (req.method === 'GET' && match && !match[2]) {
       const snapshot = catalog;
       const entry = snapshot.policies[match[1]];

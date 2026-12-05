@@ -5,7 +5,7 @@ let policies = [];
 let busy = false;
 let refreshToken = 0;
 let announceTimer;
-const labels = { queued: 'Checking', questions: 'Needs answers', needs_edit: 'Needs edits', ready: 'Ready', failed: 'Review failed', stale: 'Review outdated' };
+const labels = { queued: 'Checking', conflict: 'Conflict found', needs_edit: 'Needs edits', ready: 'Ready', failed: 'Review failed', stale: 'Review outdated' };
 
 function el(tag, content, className) {
   const node = document.createElement(tag);
@@ -119,40 +119,17 @@ function renderReview() {
     }
     return;
   }
-  const form = document.createElement('form');
-  const needsEdit = state === 'needs_edit';
-  if (needsEdit) content.append(el('p', 'Some issues remain after your answers. Edit the policy text and save it again.', 'muted'));
-  const inputs = findings.map((finding, index) => {
+  if (state === 'needs_edit') {
+    content.append(el('p', 'No policy rules could be verified. Edit the policy text and save it again.', 'muted'));
+    return;
+  }
+  for (const finding of findings) {
     const block = el('div', '', 'finding');
-    block.append(el('h3', finding.question), el('p', finding.example, 'example'),
+    block.append(el('h3', finding.description || 'The draft conflicts with another policy rule.'),
       el('blockquote', 'Draft: “' + finding.draftQuote + '”'));
     if (finding.related) block.append(el('blockquote', 'Published: “' + finding.related.quote + '”'));
-    if (needsEdit) {
-      content.append(block);
-      return null;
-    }
-    const input = document.createElement('textarea');
-    input.id = 'answer-' + index;
-    input.required = true;
-    input.maxLength = 1500;
-    input.rows = 2;
-    const label = el('label', 'Your answer');
-    label.htmlFor = input.id;
-    block.append(label, input);
-    form.append(block);
-    return input;
-  });
-  if (needsEdit) return;
-  const submit = el('button', 'Submit answers & publish', 'primary');
-  submit.id = 'answer-submit';
-  submit.disabled = dirty();
-  form.append(submit);
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    action('answer', { title: $('title').value, text: $('policy-text').value,
-      reviewId: selected.reviewId, answers: inputs.map((input) => input.value) }, 'Answers saved. Publishing if validation clears.');
-  });
-  content.append(form);
+    content.append(block);
+  }
 }
 
 function renderPublished() {
@@ -229,14 +206,14 @@ async function select(id) {
 }
 
 async function action(name, data, message) {
-  if (busy || (['publish', 'answer'].includes(name) && dirty())) return;
+  if (busy || (name === 'publish' && dirty())) return;
   const current = selected;
   const path = current ? '/' + current.id : '';
   let method = 'POST';
   let suffix = '';
   if (name === 'save' && current) method = 'PATCH';
   if (name === 'archive') method = 'DELETE';
-  if (['publish', 'answer', 'revalidate', 'delete'].includes(name)) suffix = '/' + name;
+  if (['publish', 'revalidate', 'delete'].includes(name)) suffix = '/' + name;
   busy = true;
   ++refreshToken;
   $('editor').querySelectorAll('input, textarea, button').forEach((node) => { node.disabled = true; });
@@ -260,9 +237,7 @@ $('editor').addEventListener('submit', (event) => {
   action('save', { title: $('title').value, text: $('policy-text').value }, 'Draft saved. Review queued.');
 });
 $('editor').addEventListener('input', () => {
-  for (const id of ['publish', 'answer-submit']) {
-    if ($(id)) $(id).disabled = dirty();
-  }
+  if ($('publish')) $('publish').disabled = dirty();
 });
 $('new-policy').addEventListener('click', () => select(null));
 $('policy-status').addEventListener('change', list);
@@ -294,9 +269,6 @@ async function poll() {
         policies = policies.map((policy) => policy.id === next.id ? next : policy);
         list();
         renderReview();
-        if (next.publishedId !== previous.publishedId && next.publishedId === next.draftId) {
-          notice('Policy published.');
-        }
       }
     } catch (error) {
       if (previous.status === 'queued') notice(error.message, true);
