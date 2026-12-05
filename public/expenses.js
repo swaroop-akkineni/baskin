@@ -6,9 +6,11 @@ const reviewer = user?.role === 'reviewer';
 const base = '/api/expense-reviews';
 let entries = [];
 let selectedId = null;
+let submittedId = null;
 let submitKey;
 let busy = false;
 const labels = { queued: 'Reviewing', needs_review: 'Needs review', approved: 'Approved', declined: 'Declined' };
+const submittedDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
 function el(tag, text = '', className) {
   const node = document.createElement(tag);
@@ -17,9 +19,10 @@ function el(tag, text = '', className) {
   return node;
 }
 
-function notice(message = '') {
+function notice(message = '', error = false) {
   $('notice').textContent = message;
   $('notice').hidden = !message;
+  $('notice').classList.toggle('is-error', error);
 }
 
 async function request(path, method = 'GET', body, key) {
@@ -53,7 +56,7 @@ function status(entry) {
 }
 
 function badge(entry) {
-  const label = el('span', status(entry), 'pill');
+  const label = el('span', status(entry), 'expense-status');
   label.dataset.state = entry.status;
   return label;
 }
@@ -64,22 +67,37 @@ function list() {
   const filter = $('expense-status').value;
   const visible = entries.filter(({ status }) => filter === 'all' || filter === status ||
     (filter === 'pending' && ['queued', 'needs_review'].includes(status)));
-  if (!visible.length) inbox.append(el('p', entries.length ? 'No expenses match this status.' : 'No expenses yet.', 'muted'));
+  $('expense-table').hidden = !visible.length;
+  $('expense-empty').hidden = !!visible.length;
+  $('expense-empty').textContent = entries.length ? 'No expenses match this status.' : 'Your submitted expenses will appear here.';
   for (const entry of visible) {
-    const row = el('button', '', 'policy-row');
-    row.type = 'button';
-    row.setAttribute('aria-current', String(entry.id === selectedId));
-    const identity = el('span', entry.expense?.merchant || 'Ramp expense', 'policy-title');
-    if (reviewer) identity.append(el('small', entry.submittedBy || 'Unlinked submitter', 'expense-owner'));
-    row.append(identity, badge(entry));
-    row.addEventListener('click', () => {
-      selectedId = entry.id;
-      notice();
-      list();
-      detail(entry);
-    });
+    const row = el('tr');
+    const identity = el('th');
+    identity.scope = 'row';
+    const open = el('button', entry.expense?.merchant || 'Ramp expense', 'text-button expense-category');
+    open.type = 'button';
+    if (entry.id === selectedId) open.setAttribute('aria-current', 'true');
+    open.addEventListener('click', () => selectExpense(entry));
+    identity.append(open);
+    if (reviewer) identity.append(el('span', entry.submittedBy || 'Unlinked submitter', 'expense-owner'));
+    const amount = el('td', money(entry.expense?.amountMinor, entry.expense?.currency), 'expense-amount');
+    const date = el('td');
+    const time = el('time', submittedDate.format(new Date(entry.submittedAt)));
+    time.dateTime = entry.submittedAt;
+    date.append(time);
+    const state = el('td');
+    state.append(badge(entry));
+    row.append(identity, amount, date, state);
     inbox.append(row);
   }
+}
+
+function selectExpense(entry) {
+  selectedId = entry.id;
+  notice();
+  list();
+  detail(entry);
+  $('detail-heading').focus();
 }
 
 function section(container, label) {
@@ -91,13 +109,14 @@ function section(container, label) {
 
 function detail(entry) {
   const panel = $('detail');
-  $('intake').hidden = !!entry || reviewer;
-  $('review-placeholder').hidden = !!entry || !reviewer;
   panel.hidden = !entry;
   panel.replaceChildren();
   if (!entry) return;
   const heading = el('div', '', 'section-heading');
-  heading.append(el('h2', entry.expense?.merchant || 'Ramp expense'), badge(entry));
+  const title = el('h2', entry.expense?.merchant || 'Ramp expense');
+  title.id = 'detail-heading';
+  title.tabIndex = -1;
+  heading.append(title, badge(entry));
   panel.append(heading);
   const summary = el('div', '', 'expense-summary');
   const submitted = el('div', 'Submitted', 'muted');
@@ -213,24 +232,40 @@ async function mutate(entry, action, data) {
     if (selectedId === next.id) detail(next);
     notice(action === 'retry' ? 'Review queued.' : 'Decision saved.');
   } catch (error) {
-    notice(error.message);
+    notice(error.message, true);
   } finally {
     busy = false;
   }
 }
 
 $('new-expense').addEventListener('click', () => {
-  selectedId = null;
+  submittedId = null;
   notice();
-  list();
-  detail(null);
-  $('merchant').focus();
+  $('confirmation').hidden = true;
+  $('expense-form').hidden = false;
+  renderReceipt('');
+  $('receipt').focus();
 });
+$('view-submission').addEventListener('click', () => {
+  const entry = entries.find(({ id }) => id === submittedId);
+  if (entry) selectExpense(entry);
+});
+
+function renderReceipt(text) {
+  const excerpt = text.trim();
+  $('receipt-preview').textContent = excerpt;
+  $('receipt-preview').hidden = !excerpt;
+  $('receipt-empty').hidden = !!excerpt;
+}
+
+$('receipt').addEventListener('input', (event) => renderReceipt(event.target.value));
 $('expense-form').addEventListener('input', () => { if (!busy) submitKey = undefined; });
 $('expense-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (busy) return;
   busy = true;
+  notice();
+  $('submission-error').hidden = true;
   const form = event.currentTarget;
   const data = Object.fromEntries(new FormData(form));
   $('submit').disabled = true;
@@ -243,12 +278,19 @@ $('expense-form').addEventListener('submit', async (event) => {
     form.reset();
     submitKey = undefined;
     entries = [expense, ...entries.filter((item) => item.id !== expense.id)];
-    selectedId = expense.id;
+    submittedId = expense.id;
+    selectedId = null;
     list();
-    detail(expense);
-    notice('Expense submitted.');
+    detail(null);
+    $('confirmation-merchant').textContent = expense.expense.merchant;
+    $('confirmation-amount').textContent = money(expense.expense.amountMinor, expense.expense.currency);
+    $('confirmation-id').textContent = expense.id;
+    form.hidden = true;
+    $('confirmation').hidden = false;
+    $('confirmation-heading').focus();
   } catch (error) {
-    notice(error.message);
+    $('submission-error').textContent = error.message;
+    $('submission-error').hidden = false;
   } finally {
     $('submit').disabled = false;
     busy = false;
@@ -266,19 +308,24 @@ async function refresh() {
           entries = next.expenses;
           list();
           if (JSON.stringify(before) !== JSON.stringify(after)) detail(after);
-        } else if (!$('expense-list').children.length) list();
+        } else if ($('expense-empty').textContent === 'Loading expenses…') list();
         $('mode').textContent = next.mode === 'local' ? 'Local demo' : 'Archil workspace';
       }
     } catch (error) {
-      notice(error.message);
+      notice(error.message, true);
     }
   }
   setTimeout(refresh, 2000);
 }
 $('expense-status').addEventListener('change', list);
 if (user) {
-  $('new-expense').hidden = reviewer;
-  $('expense-heading').textContent = reviewer ? 'Expense reviews' : 'My expenses';
+  $('intake').hidden = reviewer;
+  $('history-link').hidden = reviewer;
+  $('expense-heading').textContent = reviewer ? 'Expense reviews' : 'Submit an expense';
+  $('expense-description').textContent = reviewer ?
+    'Filter submissions by status and open an expense to see its decision and evidence.' :
+    'Enter the receipt details, amount, and business purpose.';
+  $('inbox-heading').textContent = reviewer ? 'Expense inbox' : 'Your expenses';
   detail(null);
   void refresh();
 }

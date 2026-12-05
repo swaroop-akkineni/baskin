@@ -231,6 +231,7 @@ const assets = new Map(await Promise.all([
   ['/login', './public/login.html', 'text/html'],
   ['/login.js', './public/login.js', 'text/javascript'],
   ['/session.js', './public/session.js', 'text/javascript'],
+  ['/theme.css', './public/theme.css', 'text/css'],
   ['/app.js', './public/app.js', 'text/javascript'],
   ['/style.css', './public/style.css', 'text/css'],
   ['/expenses', './public/expenses.html', 'text/html'],
@@ -243,7 +244,7 @@ const assets = new Map(await Promise.all([
 ].map(async ([route, file, type]) => [route, { type, body: await readFile(new URL(file, import.meta.url)) }])));
 
 const contentSecurityPolicy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'";
-const publicAssets = new Set(['/login', '/login.js', '/style.css', '/navigation.css']);
+const publicAssets = new Set(['/login', '/login.js', '/theme.css', '/style.css', '/navigation.css']);
 function sendAsset(res, asset, path) {
   if (path === '/reimbursements/') {
     res.setHeader('Content-Security-Policy', contentSecurityPolicy + "; img-src 'self' blob:");

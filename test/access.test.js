@@ -88,6 +88,8 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   }
   const inbox = '/api/expense-reviews';
   await request(inbox, { status: 401 });
+  const theme = await request('/theme.css');
+  assert.match(theme.headers.get('content-type'), /^text\/css/);
   assert.equal((await request('/expenses', { status: 303 })).headers.get('location'), '/login?next=%2Fexpenses');
   assert.equal((await request('/reimbursements/', { status: 303 })).headers.get('location'),
     '/login?next=%2Freimbursements%2F');

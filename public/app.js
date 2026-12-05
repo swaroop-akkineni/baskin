@@ -25,10 +25,11 @@ async function api(path = '', method = 'GET', data) {
   return body;
 }
 
-function notice(text) {
+function notice(text, error = false) {
   clearTimeout(announceTimer);
   $('notice').textContent = text;
   $('notice').hidden = !text;
+  $('notice').classList.toggle('is-error', error);
   if (text) announceTimer = setTimeout(() => { $('notice').hidden = true; }, 6500);
 }
 
@@ -185,7 +186,7 @@ function addHistoryButton(policyId, revisionId) {
       if (revision.parentId) addHistoryButton(policyId, revision.parentId);
     } catch (error) {
       if (next.isConnected) {
-        notice(error.message);
+        notice(error.message, true);
         next.disabled = false;
       }
     }
@@ -209,9 +210,9 @@ async function select(id) {
     if (token !== refreshToken) return;
     selected = next;
     renderEditor();
-    if (!id) $('title').focus();
+    $(id ? 'editor-heading' : 'title').focus();
   } catch (error) {
-    notice(error.message);
+    notice(error.message, true);
   }
 }
 
@@ -234,7 +235,7 @@ async function action(name, data, message) {
     notice(message);
     await refreshList();
   } catch (error) {
-    notice(error.message);
+    notice(error.message, true);
   } finally {
     busy = false;
     $('editor').querySelectorAll('input, textarea, button').forEach((node) => { node.disabled = false; });
@@ -257,7 +258,7 @@ $('archive').addEventListener('click', () => {
     action('archive', {}, 'Policy archived.');
   }
 });
-await refreshList().catch((error) => notice(error.message));
+await refreshList().catch((error) => notice(error.message, true));
 
 async function poll() {
   if (!busy && selected && !selected.archived) {
@@ -271,7 +272,7 @@ async function poll() {
         renderReview();
       }
     } catch (error) {
-      if (previous.status === 'queued') notice(error.message);
+      if (previous.status === 'queued') notice(error.message, true);
     }
   }
   setTimeout(poll, 1500);

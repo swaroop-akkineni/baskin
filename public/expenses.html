@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f7f1">
   <title>Baskin · Expenses</title>
+  <link rel="stylesheet" href="/theme.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/navigation.css">
   <script type="module" src="/expenses.js"></script>
@@ -20,39 +22,92 @@
       <div class="account"><span id="mode" class="site-mode"></span><div id="account" class="account-controls"></div></div>
     </div>
   </header>
-  <main>
-    <div class="page-heading"><h1 id="expense-heading">Expenses</h1><button id="new-expense" class="primary" type="button" hidden>＋ New expense</button></div>
-    <p id="notice" role="status" hidden></p>
-    <div class="workspace">
-      <aside class="panel library" aria-labelledby="inbox-heading">
-        <h2 id="inbox-heading">Expense inbox</h2>
-        <label for="expense-status" class="list-filter">Show expenses</label>
-        <select id="expense-status"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="declined">Declined</option></select>
-        <div id="expense-list"></div>
-      </aside>
-      <div class="content">
-        <section id="intake" class="panel editor" hidden aria-labelledby="submit-heading">
-          <div class="section-heading"><h2 id="submit-heading">Submit expense</h2></div>
-          <form id="expense-form">
-            <label for="merchant">Merchant</label>
-            <input id="merchant" name="merchant" maxlength="160" required>
-            <div class="expense-fields">
-              <div><label for="amount">Amount</label><input id="amount" name="amount" inputmode="decimal" placeholder="41.00" required></div>
-              <div><label for="currency">Currency</label><input id="currency" name="currency" value="USD" autocapitalize="characters" maxlength="3" pattern="[A-Za-z]{3}" required></div>
-            </div>
-            <label for="department">Department <span class="muted">(optional)</span></label>
-            <input id="department" name="department" maxlength="120">
-            <label for="memo">Business purpose</label>
-            <textarea id="memo" name="memo" maxlength="2000" rows="2"></textarea>
-            <label for="receipt" class="stacked-label">Receipt details <span class="muted">(optional)</span></label>
-            <textarea id="receipt" name="receiptText" maxlength="8000" rows="4" placeholder="Paste itemized charges or receipt text."></textarea>
-            <div class="editor-actions"><button id="submit" class="primary" type="submit">Submit for review</button></div>
-          </form>
-        </section>
-        <p id="review-placeholder" class="panel review muted" hidden>Select an expense to see its justification and review details.</p>
-        <section id="detail" class="panel review" aria-label="Expense review" hidden></section>
+  <main class="shell">
+    <div class="intro">
+      <div>
+        <h1 id="expense-heading">Expense reviews</h1>
+        <p id="expense-description"></p>
       </div>
+      <a id="history-link" class="text-button" href="#inbox-heading" hidden>Your expenses <span aria-hidden="true">↓</span></a>
     </div>
+    <p id="notice" class="form-error" role="status" hidden></p>
+
+    <div id="intake" class="workspace" hidden>
+      <section class="panel editor" aria-label="Expense submission">
+        <form id="expense-form">
+          <label for="receipt">Receipt details <span class="muted">(optional)</span></label>
+          <textarea id="receipt" name="receiptText" maxlength="8000" rows="4" placeholder="Paste the itemized charges from your receipt."></textarea>
+          <div class="expense-fields">
+            <div>
+              <label for="amount">Amount</label>
+              <input id="amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off" required>
+            </div>
+            <div>
+              <label for="currency">Currency</label>
+              <input id="currency" name="currency" value="USD" autocapitalize="characters" maxlength="3" pattern="[A-Za-z]{3}" required>
+            </div>
+          </div>
+          <label for="merchant">Merchant</label>
+          <input id="merchant" name="merchant" maxlength="160" required>
+          <label for="memo">Business purpose</label>
+          <textarea id="memo" name="memo" maxlength="2000" rows="2"></textarea>
+          <label for="department">Department <span class="muted">(optional)</span></label>
+          <input id="department" name="department" maxlength="120">
+          <p id="submission-error" class="form-error" role="alert" hidden></p>
+          <div class="form-footer">
+            <button id="submit" class="primary" type="submit">Submit for review <span aria-hidden="true">→</span></button>
+          </div>
+        </form>
+        <div id="confirmation" class="confirmation" hidden>
+          <span class="success-icon" aria-hidden="true">✓</span>
+          <h2 id="confirmation-heading" tabindex="-1">Expense submitted</h2>
+          <p>Your expense is ready for review.</p>
+          <dl>
+            <div><dt>Merchant</dt><dd id="confirmation-merchant"></dd></div>
+            <div><dt>Amount</dt><dd id="confirmation-amount"></dd></div>
+            <div><dt>Expense ID</dt><dd id="confirmation-id"></dd></div>
+          </dl>
+          <div class="confirmation-actions">
+            <button id="new-expense" class="primary" type="button">Submit another <span aria-hidden="true">→</span></button>
+            <button id="view-submission" class="text-button" type="button">View review <span aria-hidden="true">↓</span></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel preview-panel" aria-labelledby="preview-heading">
+        <h2 id="preview-heading">Receipt preview</h2>
+        <div class="preview-stage receipt-text-stage">
+          <div id="receipt-empty" class="preview-placeholder"><p>Your receipt details will appear here.</p></div>
+          <pre id="receipt-preview" class="receipt-preview" hidden></pre>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel history" aria-labelledby="inbox-heading">
+      <div class="history-heading">
+        <h2 id="inbox-heading" tabindex="-1">Expense inbox</h2>
+        <div class="filter">
+          <label for="expense-status">Show expenses</label>
+          <select id="expense-status">
+            <option value="all">All statuses</option>
+            <option value="pending">Pending</option>
+            <option value="approved">Approved</option>
+            <option value="declined">Declined</option>
+          </select>
+        </div>
+      </div>
+      <p id="expense-empty" class="history-message" role="status">Loading expenses…</p>
+      <table id="expense-table" class="history-table" aria-labelledby="inbox-heading" hidden>
+        <thead><tr>
+          <th scope="col">Expense</th>
+          <th scope="col" class="expense-amount">Amount</th>
+          <th scope="col">Submitted</th>
+          <th scope="col">Status</th>
+        </tr></thead>
+        <tbody id="expense-list"></tbody>
+      </table>
+    </section>
+    <section id="detail" class="panel history review" aria-label="Expense review" hidden></section>
   </main>
 </body>
 </html>
