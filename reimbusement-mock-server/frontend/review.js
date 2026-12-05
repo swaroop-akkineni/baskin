@@ -34,7 +34,7 @@ function section(container, label) {
   return group;
 }
 
-function detail(panel, entry, mutate) {
+function detail(panel, entry, mutate, refresh) {
   panel.replaceChildren();
   const heading = el('div', '', 'field-heading');
   heading.append(el('h2', title(entry)), badge(entry));
@@ -104,8 +104,67 @@ function detail(panel, entry, mutate) {
   }
   if (entry.resolution) {
     section(panel, 'Human decision').append(el('p', entry.resolution.note, 'pre'));
+    const lesson = entry.resolution.reusableLesson;
+    if (lesson) {
+      const saved = section(panel, 'Reusable lesson');
+      saved.append(el('p', [lesson.topics?.join(', '), lesson.appliesWhen].filter(Boolean).join(' · ')), el('p', lesson.check, 'pre'));
+      const state = lesson.dataId ? 'Indexed in Cognee.' : entry.lessonPublishingEnabled === false ?
+        'Saved locally. Cognee publishing is disabled.' : 'Saved locally. Waiting for Cognee indexing.';
+      saved.append(el('p', state, 'history-message'));
+      if (!lesson.dataId) {
+        const button = el('button', 'Refresh lesson status', 'text-button');
+        button.type = 'button';
+        button.addEventListener('click', refresh);
+        saved.append(button);
+      }
+    } else if (['approved', 'declined'].includes(entry.status)) {
+      const group = section(panel, 'Save a reusable lesson');
+      const form = el('form', '', 'receipt-input');
+      const lesson = lessonFields(entry);
+      const save = el('button', 'Save lesson', 'secondary');
+      save.type = 'submit';
+      lesson.fields.append(save);
+      form.append(lesson.fields);
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        mutate(lesson.fields, 'lesson', lesson.value());
+      });
+      group.append(form);
+    }
   }
   if (entry.status === 'needs_review') renderResolution(panel, entry, mutate);
+}
+
+const lessonTopics = ['wellness', 'gym', 'education', 'certification workshop', 'fitness class pack',
+  'fitness class', 'gym membership', 'event pass', 'airfare', 'food'];
+
+function lessonFields(entry) {
+  const fields = el('fieldset');
+  fields.append(el('p', 'Other expense reviewers can use this check. Leave out names, receipt details, and payment information.', 'history-message'));
+  const topic = el('select');
+  const placeholder = el('option', 'Choose a topic');
+  placeholder.value = '';
+  topic.append(placeholder);
+  for (const name of lessonTopics) topic.append(el('option', name));
+  if (lessonTopics.includes(entry.expense?.categoryHint)) topic.value = entry.expense.categoryHint;
+  topic.required = true;
+  const addField = (caption, control) => {
+    const label = el('label', caption + ' ');
+    label.append(control);
+    fields.append(label);
+  };
+  addField('Topic', topic);
+  const text = (caption, limit) => {
+    const area = el('textarea');
+    area.rows = 2;
+    area.required = true;
+    area.maxLength = limit;
+    addField(caption, area);
+    return area;
+  };
+  const when = text('When does this apply?', 200);
+  const check = text('What should the agent check?', 500);
+  return { fields, value: () => ({ topic: topic.value, appliesWhen: when.value.trim(), check: check.value.trim() }) };
 }
 
 function renderResolution(panel, entry, mutate) {
@@ -119,6 +178,15 @@ function renderResolution(panel, entry, mutate) {
   note.required = true;
   note.maxLength = 1500;
   const fields = el('fieldset');
+  const optInLabel = el('label');
+  const optIn = el('input');
+  optIn.type = 'checkbox';
+  optInLabel.append(optIn, ' Save a reusable lesson with this decision');
+  const lesson = lessonFields(entry);
+  lesson.fields.hidden = lesson.fields.disabled = true;
+  optIn.addEventListener('change', () => {
+    lesson.fields.hidden = lesson.fields.disabled = !optIn.checked;
+  });
   const actions = el('div', '', 'confirmation-actions');
   for (const [value, text] of [['approve', 'Approve within budget'], ['decline', 'Decline']]) {
     const button = el('button', text, value === 'approve' ? 'primary' : 'secondary');
@@ -131,11 +199,12 @@ function renderResolution(panel, entry, mutate) {
   retry.type = 'button';
   retry.addEventListener('click', () => mutate(fields, 'retry', {}));
   actions.append(retry);
-  fields.append(label, note, actions);
+  fields.append(label, note, optInLabel, lesson.fields, actions);
   form.append(fields);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (event.submitter) mutate(fields, 'decision', { decision: event.submitter.value, note: note.value });
+    if (event.submitter) mutate(fields, 'decision', { decision: event.submitter.value, note: note.value,
+      ...(optIn.checked && { reusableLesson: lesson.value() }) });
   });
   group.append(form);
 }
@@ -178,7 +247,7 @@ export function startReviewPanel(onChange) {
     }
 
     function show(entry) {
-      detail(content, entry, mutate);
+      detail(content, entry, mutate, load);
       if (entry.status === 'queued') timer = setTimeout(load, 2000);
     }
 
@@ -194,7 +263,7 @@ export function startReviewPanel(onChange) {
         onChange();
         if (version !== selection) return;
         show(entry);
-        message.textContent = action === 'retry' ? 'Review queued.' : 'Decision saved.';
+        message.textContent = action === 'retry' ? 'Review queued.' : action === 'lesson' ? 'Lesson saved.' : 'Decision saved.';
       } catch (error) {
         if (version === selection) message.textContent = error.message;
       } finally {

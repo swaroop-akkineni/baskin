@@ -4,7 +4,7 @@ import { assessExpense, budgetConfig, bucketId, resolveBudget, supportedCurrency
 import { makeSandboxWorker } from './sandbox.js';
 import { withExpenseWorkspace } from './expense-workspace.js';
 import { makeContextConnectors, normalizeCompany } from './expense-context.js';
-import { makeReviewMemory } from './review-memory.js';
+import { isReviewLessonTopic, makeReviewLessonPublisher, makeReviewMemory } from './review-memory.js';
 
 function reject(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -62,14 +62,17 @@ function demoExpenseReview({ expense, published }) {
 }
 
 export async function makeExpenses({ storage, org, serialize, getPolicies, getPolicyVersion, ramp,
-  createWorker = makeSandboxWorker }) {
+  createWorker = makeSandboxWorker, publishLessons = makeReviewLessonPublisher() }) {
   const root = 'orgs/' + org + '/';
   const budgets = budgetConfig(process.env.EXPENSE_BUDGETS_JSON, storage.mode);
   const lookupContext = makeContextConnectors();
-  const recall = storage.mode === 'archil' ? await makeReviewMemory() : null;
   const { entries, save, reconcile } = await openExpenseLedger(storage, root);
+  const recall = storage.mode === 'archil' ? await makeReviewMemory(process.env, fetch, () =>
+    Object.values(entries).map((entry) => entry.resolution?.reusableLesson).filter((lesson) => lesson?.dataId)) : null;
   let queue = Promise.resolve();
   const jobs = new Set();
+  let lessonQueue = Promise.resolve();
+  const lessonJobs = new Set();
   const run = storage.mode === 'local' ? demoExpenseReview : await createWorker({
     kind: 'expense',
     entry: new URL('./expense-worker.js', import.meta.url),
@@ -90,6 +93,39 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
       console.error('Could not persist expense review', entry.id, error.name);
       jobs.delete(entry.reviewId);
     });
+  }
+
+  function reusableLesson(id, input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) reject(400, 'Provide a reusable lesson.');
+    const topic = inputText(input, 'topic', 80, true).toLowerCase();
+    if (!isReviewLessonTopic(topic)) reject(400, 'Choose a lesson topic.');
+    return { lessonId: id, topics: [topic], appliesWhen: inputText(input, 'appliesWhen', 200, true),
+      check: inputText(input, 'check', 500, true), datasetId: publishLessons?.datasetId ?? null };
+  }
+
+  function saveResolvedLesson(entry, lesson) {
+    return save({ ...entry, resolution: { ...entry.resolution, reusableLesson: lesson } });
+  }
+
+  function scheduleLesson(entry) {
+    const lesson = entry.resolution?.reusableLesson;
+    if (!publishLessons || !lesson || lesson.dataId || (lesson.datasetId && lesson.datasetId !== publishLessons.datasetId) ||
+        lessonJobs.has(entry.id)) return;
+    lessonJobs.add(entry.id);
+    lessonQueue = lessonQueue.then(async () => {
+      const bound = lesson.datasetId ? lesson : { ...lesson, datasetId: publishLessons.datasetId };
+      if (!lesson.datasetId) {
+        await writeExpense(() => saveResolvedLesson(entries[entry.id], bound));
+      }
+      const dataId = await publishLessons.remember(bound);
+      await writeExpense(() => saveResolvedLesson(entries[entry.id], { ...bound, dataId }));
+    }).catch((error) => {
+      console.warn('Reusable expense lesson will retry', error.name);
+    }).finally(() => lessonJobs.delete(entry.id));
+  }
+
+  function recoverLessons() {
+    for (const entry of Object.values(entries)) scheduleLesson(entry);
   }
 
   async function processExpense(entry) {
@@ -188,8 +224,13 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
   }
 
   for (const entry of Object.values(entries)) if (entry.status === 'queued') schedule(entry);
+  if (publishLessons) {
+    recoverLessons();
+    setInterval(recoverLessons, 30_000).unref();
+  }
 
   return {
+    lessonPublishingEnabled: Boolean(publishLessons),
     async saveCompany(records) {
       if (!Array.isArray(records)) reject(400, 'Provide a records array.');
       let company;
@@ -229,8 +270,9 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
     },
     async decide(id, data) {
       const note = inputText(data, 'note', 1500, true);
+      const lesson = Object.hasOwn(data, 'reusableLesson') ? reusableLesson(id, data.reusableLesson) : null;
       if (!['approve', 'decline'].includes(data.decision)) reject(400, 'Choose approve or decline.');
-      return writeExpense(async () => {
+      const decided = await writeExpense(async () => {
         const entry = entries[id];
         if (!entry) reject(404, 'Expense not found.');
         if (entry.status !== 'needs_review') reject(409, 'This expense is not awaiting review.');
@@ -251,9 +293,31 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
         }
         return save({
           ...entry, ...approved, status: data.decision === 'approve' ? 'approved' : 'declined',
-          resolution: { note, at: new Date().toISOString() }, retryable: false,
+          resolution: { note, at: new Date().toISOString(), ...(lesson && { reusableLesson: lesson }) }, retryable: false,
         });
       });
+      scheduleLesson(decided);
+      return decided;
+    },
+    async saveLesson(id, input) {
+      const lesson = reusableLesson(id, input);
+      const recorded = await writeExpense(() => {
+        const entry = entries[id];
+        if (!entry) reject(404, 'Expense not found.');
+        if (!entry.resolution || !['approved', 'declined'].includes(entry.status)) {
+          reject(409, 'Resolve this expense by hand before saving a lesson.');
+        }
+        const existing = entry.resolution.reusableLesson;
+        if (existing) {
+          if (existing.topics[0] !== lesson.topics[0] || existing.appliesWhen !== lesson.appliesWhen || existing.check !== lesson.check) {
+            reject(409, 'A reusable lesson is already saved for this expense.');
+          }
+          return entry;
+        }
+        return saveResolvedLesson(entry, lesson);
+      });
+      scheduleLesson(recorded);
+      return recorded;
     },
   };
 }

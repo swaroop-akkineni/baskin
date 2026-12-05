@@ -183,6 +183,22 @@ and [agent/expense-tools.js](agent/expense-tools.js).
 
 ### Optional Cognee review lessons
 
+When a human resolves a flagged expense, they can select **Save a reusable
+lesson with this decision** and enter a topic, when it applies, and what to
+check. They can also use **Save a reusable lesson** on a previously resolved
+case. Start with a short, generalized lesson. Keep personal information in
+the private decision note. Baskin saves the decision and lesson locally first.
+It publishes the lesson with `remember` in the background and retries pending
+writes. Refresh the lesson status to see when it is **Indexed in Cognee**.
+
+Publishing works in local preview and Archil modes. Set `COGNEE_BASE_URL`,
+`COGNEE_API_KEY`, `COGNEE_TENANT_ID`, and `COGNEE_DATASET_ID` in `.env` or the
+environment, then restart the app. Use the workspace API URL and tenant ID from
+the Cognee dashboard's API Keys page. The dataset should belong to the Baskin
+organization. `COGNEE_LESSONS_FILE` is optional and used for the demo seed
+command below. A lesson saved while publishing is disabled stays in Baskin
+until the app starts with Cognee configured.
+
 In Archil mode, Baskin can retrieve up to three approved lessons before it
 starts the expense review agent. It searches one configured dataset using
 known category and purchase-type labels. Baskin derives those labels locally.
@@ -205,8 +221,9 @@ The seed command uploads three built-in synthetic lessons with `remember`,
 writes a local manifest linking their Cognee document IDs to the approved text,
 and verifies that the review agent's adapter can recall the workshop lesson.
 The demo dataset must be empty or contain only those exact synthetic lessons.
-Baskin loads the manifest on startup and presents only listed, matching lessons
-to the agent. For Docker Compose, set the manifest path to
+Baskin loads the manifest on startup. The agent can get matching lessons from
+that manifest and from human decisions indexed in the configured dataset. For
+Docker Compose, set the manifest path to
 `/app/.data/cognee-lessons.json`, run `./start.sh`, then run
 `docker compose exec app node scripts/seed-review-lessons.js` and
 `docker compose restart app`. The local preview uses a deterministic reviewer.

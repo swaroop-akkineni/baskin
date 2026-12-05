@@ -115,6 +115,10 @@ const expenses = await makeExpenses({
   },
 });
 
+function reviewResponse(entry) {
+  return entry.resolution?.reusableLesson ? { ...entry, lessonPublishingEnabled: expenses.lessonPublishingEnabled } : entry;
+}
+
 const receiptCollection = expenseDb.collection('expenses');
 const reimbursementReviews = makeReimbursementReviews(receiptCollection, expenses);
 const extractReceipt = makeReceiptExtractor({
@@ -340,15 +344,20 @@ const server = createServer(async (req, res) => {
         return json(res, result, 202);
       }
     }
-    const expenseRoute = path.match(/^\/api\/expense-reviews\/([a-f0-9]{32})(?:\/(decision|retry))?$/);
+    const expenseRoute = path.match(/^\/api\/expense-reviews\/([a-f0-9]{32})(?:\/(decision|retry|lesson))?$/);
     if (expenseRoute) {
       const [, id, action] = expenseRoute;
       if (!action && req.method === 'GET') {
         const expense = expenses.get(id);
         if (!expense) fail(404, 'Expense not found.');
-        return json(res, expense);
+        return json(res, reviewResponse(expense));
       }
-      if (action === 'decision' && req.method === 'POST') return json(res, await expenses.decide(id, await readBody(req)));
+      if (action === 'decision' && req.method === 'POST') {
+        return json(res, reviewResponse(await expenses.decide(id, await readBody(req))));
+      }
+      if (action === 'lesson' && req.method === 'POST') {
+        return json(res, reviewResponse(await expenses.saveLesson(id, await readBody(req))));
+      }
       if (action === 'retry' && req.method === 'POST') return json(res, await expenses.retry(id), 202);
     }
     const base = '/api/policies';

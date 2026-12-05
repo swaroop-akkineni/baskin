@@ -19,7 +19,8 @@ The pilot uses synthetic or explicitly approved redacted lesson text. Start with
 - [x] (2026-12-05 18:23Z) Passed all 37 automated tests and validated the Compose configuration. Verified the seeder against a test double including its final recall check.
 - [ ] Run the seeder against a dedicated Cognee Cloud dataset and prove provider retrieval with its built-in synthetic recall check.
 - [ ] Compare paired actual-model reviews with retrieval on and off.
-- [ ] Add the reviewer lesson field and prove that a saved lesson is usable on a new claim.
+- [x] (2026-12-05 18:32Z) Implemented an explicit reusable lesson on the human decision form and a save action for already-resolved human cases. The local ledger tracks pending and indexed lessons. All 47 current tests passed, and a synthetic Chrome smoke test covered both forms.
+- [ ] Verify human lesson publication and recall against a live Cognee workspace.
 
 ## Surprises & Discoveries
 
@@ -43,10 +44,12 @@ On December 5, 2026, Codex chose an optional structured lesson plus asynchronous
 
 For the first implementation on December 5, Codex used an operator-generated manifest at `COGNEE_LESSONS_FILE` so the read path can run before human case publishing is built. The seeder writes only three synthetic lessons. Loading the manifest at server startup makes the approved content and dataset binding explicit.
 
+On December 5, 2026, Codex added a lesson action on existing human-resolved reviews because the user wanted to use a case already decided in the local app. A reviewer selects a topic and enters a reusable check. The raw decision note stays private. Local and Archil app modes can both publish to a configured Cognee dataset. The scripted local reviewer still serves local review decisions. Recall is part of the Archil agent flow.
+
 ## Outcomes & Retrospective
 
 
-The first primitive now calls Cognee from the Baskin server and forwards reviewed hints to the Archil expense worker. Mocked connector tests and worker replays exercise the integration. The final suite passed 37 of 37 tests with loopback access on December 5. The required Cognee, Archil, and model credentials were absent from the checkout's environment, so live verification and actual-model measurements are pending. The human resolution form remains a separate milestone.
+The first primitive calls Cognee from the Baskin server and forwards reviewed hints to the Archil expense worker. The human resolution form can now persist a selected lesson and publish it asynchronously. Older human resolutions can use the same flow through the standalone lesson action. The full checkout passed 47 tests, including publication recovery after an outage and reuse of an indexed human lesson on a subsequent synthetic bagel claim. Live verification and actual-model measurements are pending because this checkout does not have all four Cognee connection settings.
 
 ## Context and Orientation
 
@@ -77,7 +80,7 @@ Next integrate retrieval. In a small `review-memory.js` module in the checkout r
 
 In `processExpense()`, derive the lookup input from a fixed category and item-type vocabulary. Use receipt text only to derive one of those known types locally. Start recall alongside the regular context lookup for Archil reviews. Add `researchHints` to the worker input, forward it in `expense-worker.js`, and explain its meaning in `agent/expense-instructions.md`. Store hints outside the read-only catalog of citable evidence. The worker should use them to plan its next checks and cite the current records through its existing tools. Extend the worker harness to capture the evidence checks made with and without hints. Run a real-model comparison on held-out cases before drawing any conclusions about quality.
 
-Finally close the human loop. Extend `decide()` and the existing human review form with two optional lesson fields, “When it applies” and “What to check.” Submitting the two fields explicitly approves the lesson for reuse. The server validates that both are present when either is filled, trims each to a documented limit, and persists a pending lesson in the same save as the human resolution. The note field and ordinary decision behavior stay available. After commit, a separate background job calls `remember`, resolves the response to the Cognee document ID, and marks the lesson indexed. Recovery scans pending records at startup and retries in the background. Keep the indexing calls outside the expense decision lock. Persist a source ID before using a lesson on subsequent reviews. An old record with no reusable lesson is valid as-is.
+The human loop adds an optional checkbox on the decision form. It enables a topic and two lesson fields, “When does this apply?” and “What should the agent check?” Submitting the structured lesson explicitly approves reuse. The server validates all three fields and persists a pending lesson in the same save as the human resolution. A standalone lesson action accepts the same fields on a human-resolved case. After commit, a separate background job calls `remember`, finds the indexed document by its deterministic content hash and lesson ID, and records the Cognee document ID. Pending records are recovered at startup and retried every 30 seconds. Network calls occur outside the serialized expense write lock. Durable record fields tie each published lesson to its Cognee dataset.
 
 ## Concrete Steps
 
@@ -89,7 +92,7 @@ Run these from `baskin-frontend` with the existing npm dependencies installed. T
     node --test evals/expense.test.js
     EXPENSE_EVAL_LIVE=1 node --test evals/expense.test.js
 
-The last command requires a test model credential in `MODEL_API_KEY` or `OPENAI_API_KEY` and sends synthetic expenses to that provider. The first three use test doubles. Use the worker harness for a demo without Archil infrastructure. To see the normal app path, configure the Cognee variables below, create the manifest's parent directory, and run `node --env-file-if-exists=.env scripts/seed-review-lessons.js`. Run `npm start` with the repository's Archil and model configuration and dedicated demo policy storage and Mongo database. Open `/reimbursements/` and submit a synthetic expense in a category covered by the seeded lessons. Once the planned human form is implemented, also open a flagged case, save a synthetic lesson, and submit a different synthetic expense to verify the full loop.
+The last command requires a test model credential in `MODEL_API_KEY` or `OPENAI_API_KEY` and sends synthetic expenses to that provider. The first three use test doubles. Use the worker harness for a demo without Archil infrastructure. To publish a human lesson, configure the four Cognee connection settings below and start the app. Open `/reimbursements/`, select **View review** on a human-reviewed case, and save a synthetic lesson. Use **Refresh lesson status** to confirm indexing. To verify the complete loop, run the app with its Archil and model configuration on dedicated demo storage and submit a different synthetic expense that matches the lesson topic. For a seed-only demo, create the manifest's parent directory and run `node --env-file-if-exists=.env scripts/seed-review-lessons.js` against a separate synthetic dataset before starting the app.
 
 For manual Cloud verification, use the workspace base URL followed by `/api/v1`. Send `X-Api-Key` and `X-Tenant-Id` from the dashboard's connection settings. Check credentials by listing datasets. Use `POST /api/v1/remember` with multipart `datasetId`, `raw_data`, and `external_metadata` as a JSON array containing one object per input. Omit `session_id` so the lesson is ingested as long-term memory. Explicitly set `run_in_background=false` for the manual smoke test and verify the item completed. Look up the document using `GET /api/v1/datasets/<dataset-id>/data` and its `externalMetadata.lessonId`. Call `POST /api/v1/recall` with the following JSON shape, replacing the placeholder with the dedicated dataset UUID.
 
@@ -120,10 +123,12 @@ The existing `npm test` baseline reported `29 passed, 0 failed` with localhost a
 ## Interfaces and Dependencies
 
 
-Use the existing Node runtime and no new npm dependency. The optional server-side variables are `COGNEE_BASE_URL`, `COGNEE_API_KEY`, `COGNEE_TENANT_ID`, `COGNEE_DATASET_ID`, and `COGNEE_LESSONS_FILE`. Use one configured dataset per Baskin organization. The pilot manifest contains `{ datasetId, lessons }`. Each lesson contains `{ dataId, lessonId, topics, appliesWhen, check }` and may include `retiredAt`. The worker receives `researchHints` containing `{ lessonId, appliesWhen, check }` records. The future decision API will accept an optional `reusableLesson` containing `{ appliesWhen, check }` and record the source case and indexing state. After trimming, require both text fields and limit `appliesWhen` to 200 characters and `check` to 500. Use those same bounds in the form. Keep MongoDB receipt intake and the current review report schema intact.
+Use the existing Node runtime and no new npm dependency. Cognee connection settings are `COGNEE_BASE_URL`, `COGNEE_API_KEY`, `COGNEE_TENANT_ID`, and `COGNEE_DATASET_ID`. `COGNEE_LESSONS_FILE` is optional and used for demo seeds. Use one dataset per Baskin organization. The manifest contains `{ datasetId, lessons }`. Each lesson contains `{ dataId, lessonId, topics, appliesWhen, check }` and may include `retiredAt`. The worker receives `researchHints` containing `{ lessonId, appliesWhen, check }` records. The decision API accepts an optional `reusableLesson` containing `{ topic, appliesWhen, check }`. The standalone `POST /api/expense-reviews/<case-id>/lesson` accepts that object directly. The ledger stores each case's lesson at `resolution.reusableLesson`, with a topic list and its dataset and published document IDs. The two text fields are required and limited to 200 and 500 characters. Keep MongoDB receipt intake and the current review report schema intact.
 
 Initial plan recorded December 5, 2026 after tracing the current worker and confirming the existing suite baseline.
 
 Updated December 5, 2026 to document the write and read paths, show a sample lesson document, and record what Dex's reply establishes about recall.
 
 Updated December 5, 2026 to record the seed-first implementation, topic gating, and the remaining provider and human publishing checks.
+
+Updated December 5, 2026 to record the human publishing implementation and the action for previously resolved cases.
