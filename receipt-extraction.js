@@ -1,6 +1,6 @@
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { generateText, jsonSchema, Output } from 'ai';
-import { getAgentConfig } from './agent/config.js';
+import { getAgentConfig, OPENAI_API_BASE_URL } from './agent/config.js';
+import { makeAgentModel } from './agent/model.js';
 
 const properties = {
   merchant: { type: ['string', 'null'], description: 'Merchant name shown on the receipt or selected transaction row.' },
@@ -111,14 +111,14 @@ export function makeReceiptExtractor({ apiKey, model = 'gemini-4-hydrogen', fetc
 export function configuredReceiptExtractor(env = process.env) {
   const gemini = makeReceiptExtractor({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL });
   if (gemini) return gemini;
-  if (!env.MODEL_API_KEY?.trim()) return null;
-
   const config = getAgentConfig(env);
-  const provider = createOpenAICompatible({
-    name: 'receipt-extraction', apiKey: env.MODEL_API_KEY, baseURL: config.baseURL,
-    supportsStructuredOutputs: true,
+  const apiKey = env.MODEL_API_KEY?.trim() ||
+    (config.baseURL === OPENAI_API_BASE_URL ? env.OPENAI_API_KEY?.trim() : undefined);
+  if (!apiKey) return null;
+
+  const model = makeAgentModel({
+    ...config, name: 'receipt-extraction', apiKey, modelId: env.RECEIPT_MODEL_ID || config.modelId,
   });
-  const model = provider.chatModel(env.RECEIPT_MODEL_ID || config.modelId);
   return async ({ data, content_type }) => {
     const signal = AbortSignal.timeout(25_000);
     try {

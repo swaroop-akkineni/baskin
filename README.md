@@ -110,7 +110,9 @@ After `npm ci`, run `npm test` to check the expense API with a MongoDB test doub
 
 ## Run with Archil
 
-Use Node.js 24 LTS and install the pinned Archil SDK with `npm ci`. Create or select an Archil-managed disk in a region that supports Persistent Sandboxes. Copy `.env.example` to `.env` and set `ARCHIL_API_KEY`, `ARCHIL_REGION`, `ARCHIL_DISK_ID`, `ARCHIL_S3_ACCESS_KEY_ID`, `ARCHIL_S3_SECRET_ACCESS_KEY`, and `MODEL_API_KEY`. Create the S3 credential pair as an authorized user of the disk. The validator uses an OpenAI-compatible Chat Completions endpoint. Set `MODEL_BASE_URL` and `MODEL_ID` to use another compatible endpoint or model. The sandbox needs outbound access to that endpoint.
+Use Node.js 24 LTS and install the pinned Archil SDK with `npm ci`. Create or select an Archil-managed disk in a region that supports Persistent Sandboxes. Copy `.env.example` to `.env` and set `ARCHIL_API_KEY`, `ARCHIL_REGION`, `ARCHIL_DISK_ID`, `ARCHIL_S3_ACCESS_KEY_ID`, `ARCHIL_S3_SECRET_ACCESS_KEY`, and `MODEL_API_KEY`. Create the S3 credential pair as an authorized user of the disk. Set `MODEL_BASE_URL` and `MODEL_ID` for OpenAI-compatible Chat Completions providers. The sandbox needs outbound access to the configured endpoint.
+
+For direct OpenAI GPT-6.2 Sol, set `MODEL_BASE_URL=https://api.openai.com/v1` and `MODEL_ID=gpt-6.2-sol`. Supply the OpenAI credential as `MODEL_API_KEY` or, when `MODEL_API_KEY` is unset, as `OPENAI_API_KEY`. Baskin uses the Responses API with low reasoning for this model.
 
 The server binds to loopback by default. For HTTPS deployments, configure `SESSION_SECURE=true` and `PUBLIC_ORIGIN` to match the public URL.
 

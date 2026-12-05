@@ -1,9 +1,9 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, Output, ToolLoopAgent, stepCountIs } from 'ai';
 import { z } from 'zod';
 import { getAgentConfig } from './agent/config.js';
+import { makeAgentModel } from './agent/model.js';
 import { expenseReportSchema } from './agent/expense-schema.js';
 import { expenseTools } from './agent/expense-tools.js';
 
@@ -32,13 +32,11 @@ async function main() {
   const config = getAgentConfig();
   const maxSteps = Math.max(6, config.maxSteps);
   const abortSignal = AbortSignal.timeout(config.timeoutMs);
-  const provider = createOpenAICompatible({
+  const model = makeAgentModel({
+    ...config,
     name: 'expense-review',
     apiKey: process.env.MODEL_API_KEY,
-    baseURL: config.baseURL,
-    supportsStructuredOutputs: true,
   });
-  const model = provider.chatModel(config.modelId);
   if (['image/png', 'image/jpeg'].includes(receiptContentType)) {
     try {
       const receipt = await readFile(resolve(contextRoot, 'receipt-image'));

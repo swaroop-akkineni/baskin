@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { Output, ToolLoopAgent, stepCountIs } from 'ai';
 import { getAgentConfig } from './agent/config.js';
+import { makeAgentModel } from './agent/model.js';
 import { reviewSchema } from './agent/schema.js';
 import { policyTools } from './agent/tools.js';
 
@@ -13,15 +13,14 @@ async function main() {
   ]);
   const { draft, published, feedback } = JSON.parse(inputJson);
   const config = getAgentConfig();
-  const provider = createOpenAICompatible({
+  const model = makeAgentModel({
+    ...config,
     name: 'policy-review',
     apiKey: process.env.MODEL_API_KEY,
-    baseURL: config.baseURL,
-    supportsStructuredOutputs: true,
   });
 
   const agent = new ToolLoopAgent({
-    model: provider.chatModel(config.modelId),
+    model,
     instructions: feedback ? instructions + '\nThe previous result failed verification. ' + feedback : instructions,
     tools: policyTools(published),
     output: Output.object({ name: 'PolicyReview', schema: reviewSchema }),
