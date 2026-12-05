@@ -4,25 +4,27 @@ import { makeSandboxWorker } from './sandbox.js';
 const usable = (value) => typeof value === 'string' && value.trim().length > 0;
 const excerpts = (revision) => [revision.text, ...revision.answers.map(({ answer }) => answer)];
 const cited = (revision, quote) => usable(quote) && excerpts(revision).some((text) => text.includes(quote));
+const invalid = (message) => Object.assign(new Error(message), { name: 'InvalidPolicyReview' });
 
 function validateReview(review, { draft, published }) {
   if (!Array.isArray(review?.rules) || !Array.isArray(review.findings) ||
-      (!review.rules.length && !review.findings.length)) throw new Error('Invalid review');
+      (!review.rules.length && !review.findings.length)) throw invalid('Return at least one rule or clarification question.');
   for (const rule of review.rules) {
     if (![rule.category, rule.audience].every(usable) || typeof rule.evidence !== 'string' ||
         (rule.requiresReceipt !== null && typeof rule.requiresReceipt !== 'boolean') ||
-        !['allow', 'deny'].includes(rule.effect) || !cited(draft, rule.quote) ||
+        !['allow', 'deny'].includes(rule.effect) ||
         (rule.capCents !== null && (!Number.isSafeInteger(rule.capCents) || rule.capCents < 0 ||
           !/^[A-Z]{3}$/.test(rule.currency ?? ''))) ||
-        (rule.budgetBucket !== null && !usable(rule.budgetBucket))) throw new Error('Invalid extracted rule');
+        (rule.budgetBucket !== null && !usable(rule.budgetBucket))) throw invalid('Check rule scope, receipt flag, cap, and currency. Use null for an unspecified cap or budget bucket.');
+    if (!cited(draft, rule.quote)) throw invalid('Copy each rule quote exactly from the draft or an answer, including punctuation.');
   }
   for (const finding of review.findings) {
     if (![finding.question, finding.example].every(usable) || !cited(draft, finding.draftQuote)) {
-      throw new Error('Invalid review finding');
+      throw invalid('Each question needs an example and an exact draft quote.');
     }
     if (finding.related !== null) {
       const policy = published.find(({ id }) => id === finding.related?.revisionId);
-      if (!policy || !cited(policy, finding.related.quote)) throw new Error('Invalid related citation');
+      if (!policy || !cited(policy, finding.related.quote)) throw invalid('Use the published revision ID and an exact quote from that revision.');
     }
   }
   for (const rule of review.rules) {
@@ -100,5 +102,24 @@ export async function makeReviewer(mode) {
     entry: new URL('./validator.js', import.meta.url),
     instructionsPath: new URL('./agent/instructions.md', import.meta.url),
   });
-  return async (input) => validateReview(await run(input), input);
+  return async (input) => {
+    let feedback;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return validateReview(await run({ ...input, feedback }), input);
+      } catch (error) {
+        if (error.name !== 'InvalidPolicyReview') throw error;
+        feedback = error.message;
+      }
+    }
+    return {
+      rules: [],
+      findings: [{
+        question: 'Can you confirm exactly which expenses qualify and state any amount limit and its currency?',
+        example: 'Client dinners are reimbursable up to USD 60 per expense with an itemized receipt.',
+        draftQuote: input.draft.text.trim().slice(0, 300),
+        related: null,
+      }],
+    };
+  };
 }

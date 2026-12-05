@@ -58,6 +58,8 @@ test('one API isolates two companies’ sessions, Ramp events, and data', { time
     }
   }
   const server = spawn(process.execPath, ['server.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let diagnostics = '';
+  server.stderr.on('data', (chunk) => { diagnostics = (diagnostics + chunk).slice(-2000); });
   t.after(async () => {
     if (server.exitCode !== null) return;
     const exit = once(server, 'exit');
@@ -115,7 +117,10 @@ test('one API isolates two companies’ sessions, Ramp events, and data', { time
     const deadline = Date.now() + 115_000;
     for (;;) {
       const current = await (await request('/api/policies/' + policy.id, { cookie: alpha })).json();
-      if (current.status !== 'queued') break;
+      if (current.status !== 'queued') {
+        assert.ok(['ready', 'questions'].includes(current.status), 'Policy validator returned ' + current.status + '\n' + diagnostics);
+        break;
+      }
       assert.ok(Date.now() < deadline, 'Policy sandbox did not finish');
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
