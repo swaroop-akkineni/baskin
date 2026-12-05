@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 const uuid = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
 const genericTopic = 'expense review';
-const categories = new Set(['wellness', 'gym', 'education']);
+const categories = new Set(['wellness', 'gym', 'education', 'food']);
 const outcomes = new Set(['approved', 'partially approved', 'declined']);
 const itemTopics = [
   [/\bcertification workshops?\b/i, 'certification workshop'],
@@ -22,7 +22,7 @@ function topicsIn(text) {
 export function reviewMemoryTopics(expense) {
   const topics = topicsIn(expense?.receiptText ?? '');
   const category = expense?.categoryHint?.toLowerCase();
-  if (categories.has(category)) topics.unshift(category);
+  if (categories.has(category) && !topics.includes(category)) topics.unshift(category);
   return topics.length ? topics : [genericTopic];
 }
 
@@ -91,10 +91,10 @@ export function makeReviewMemory(env = process.env, fetchImpl = fetch) {
     },
     async recall({ question, expense, documents }) {
       const words = question.toLowerCase().split(/\W+/);
-      const questionTopics = [
+      const questionTopics = [...new Set([
         ...[...categories].filter((category) => words.includes(category)),
         ...topicsIn(question),
-      ];
+      ])];
       const terms = questionTopics.length ? questionTopics : reviewMemoryTopics(expense);
       try {
         const hits = await request('recall', {

@@ -82,9 +82,10 @@ and submitter can open the saved receipt. The agent can transcribe the receipt
 in its sandbox when the model supports image input. If transcription is
 unavailable, reviewers can still inspect the original image.
 
-For local administration of the legacy MongoDB database, set
-`BASKIN_ENABLE_DATABASE_RESET=true` to expose Settings to reviewers. The reset
-requires confirmation and applies to the configured MongoDB database.
+Reviewers can open Settings to see whether database reset is enabled. For local
+administration of the legacy MongoDB database, set `BASKIN_ENABLE_DATABASE_RESET=true`
+and restart Baskin to enable the wipe control. The reset requires confirmation
+and applies to the configured MongoDB database.
 
 ### Legacy MongoDB reimbursement API
 

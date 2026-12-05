@@ -50,6 +50,8 @@ test('a reviewer question sends controlled search terms and returns only verifie
 
 test('unknown question terms use safe expense topics and an unmatched query still runs once', async () => {
   assert.deepEqual(reviewMemoryTopics(expense), ['gym', 'fitness class pack']);
+  assert.deepEqual(reviewMemoryTopics({ categoryHint: 'food' }), ['food']);
+  assert.deepEqual(reviewMemoryTopics({ categoryHint: 'food', receiptText: 'Sandwich $12' }), ['food']);
   assert.deepEqual(reviewMemoryTopics({ categoryHint: 'unknown', memo: 'An airfare receipt' }), ['expense review']);
   const queries = [];
   const memory = makeReviewMemory(env, async (_, { body }) => {

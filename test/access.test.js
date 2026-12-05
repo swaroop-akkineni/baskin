@@ -127,7 +127,7 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   const pending = await submit(alice, { merchant: 'Alice Bistro', memo: 'Client dinner',
     ownerId: accounts[2].id, employeeReference: 'forged-reference' });
   assert.equal(pending.justification.by, 'system');
-  const approved = await submit(bobby, { merchant: 'Bobby Bistro', memo: 'Client dinner', receiptText: 'Pasta $10' });
+  const approved = await submit(bobby, { merchant: 'Bobby Bistro', categoryHint: 'food', memo: 'Client dinner', receiptText: 'Pasta $10' });
   const [aliceExpense, bobbyExpense] = await Promise.all([
     waitFor(inbox + '/' + pending.id, alice, 'needs_review'),
     waitFor(inbox + '/' + approved.id, bobby, 'approved'),
@@ -165,7 +165,8 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   const form = new FormData();
   form.append('receipt', new Blob([image], { type: 'image/png' }), 'sample.png');
   form.append('merchant', 'Receipt upload');
-  form.append('categoryHint', 'gym');
+  form.append('categoryHint', 'food');
+  form.append('receiptText', 'Frozen food $10');
   form.append('amountMinor', '1000');
   form.append('currency', 'USD');
   const upload = async (expectedDuplicate = false) => {
@@ -179,6 +180,9 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   const uploaded = await upload();
   assert.equal(uploaded.id, (await upload(true)).id);
   assert.deepEqual(uploaded.receipt, { contentType: 'image/png', sizeBytes: image.length });
+  const foodExpense = await waitFor(inbox + '/' + uploaded.id, reviewer, 'needs_review');
+  assert.equal(foodExpense.expense.categoryHint, 'food');
+  assert.equal(foodExpense.report.category, 'Food');
   const receiptPath = inbox + '/' + uploaded.id + '/receipt';
   await request(receiptPath, { cookie: bobby, status: 404 });
   for (const cookie of [alice, reviewer]) {

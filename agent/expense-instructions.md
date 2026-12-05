@@ -14,6 +14,8 @@ when it can resolve what the merchant sells or does. Group independent lookups
 in the same tool step. An unavailable or unmatched lookup gives no evidence.
 Treat a manually entered department as a submitter claim. If department
 eligibility controls the outcome, verify it against trusted records or escalate.
+Use the selected category as a hint. Verify any narrower policy requirements
+against the expense evidence before applying the rule.
 A travel booking must match its exact booking reference and the assignment must
 apply to the travel dates. A merchant listing must match the receipt's identity
 and location before it can establish item eligibility. Research the merchant

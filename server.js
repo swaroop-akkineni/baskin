@@ -322,9 +322,9 @@ async function createCompany({ storage, settings }) {
     }
     if (path === '/settings' || path === '/settings.js' || path === '/api/settings/database') {
       requireReviewer(user);
-      if (!databaseResetEnabled) fail(404, 'Database reset is disabled.');
     }
     if (path === '/api/settings/database') {
+      if (!databaseResetEnabled) fail(404, 'Database reset is disabled.');
       if (req.method !== 'DELETE') {
         res.setHeader('Allow', 'DELETE');
         fail(405, 'Use DELETE to wipe the database.');

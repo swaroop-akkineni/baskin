@@ -10,7 +10,6 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/navigation.css">
   <script type="module" src="/settings.js"></script>
-  <script type="module" src="/session.js"></script>
 </head>
 <body>
   <header class="site-header">
@@ -19,6 +18,7 @@
       <nav class="site-nav" aria-label="Main navigation">
         <a href="/">Policies</a>
         <a href="/expenses">Expense reviews</a>
+        <a href="/settings" aria-current="page">Settings</a>
       </nav>
       <div class="account-controls" id="account"></div>
     </div>
@@ -30,8 +30,8 @@
     <section class="panel" aria-labelledby="database-title">
       <h2 id="database-title">MongoDB database</h2>
       <p id="wipe-description">Permanently delete all data in the app’s MongoDB database, including reimbursements and receipt images. Policies, review decisions, and budget allocations are stored separately and will remain.</p>
-      <button type="button" id="wipe-db" class="secondary" aria-describedby="wipe-description">Wipe database</button>
-      <p id="wipe-status" class="settings-status" role="status"></p>
+      <button type="button" id="wipe-db" class="secondary" aria-describedby="wipe-description wipe-status" disabled>Wipe database</button>
+      <p id="wipe-status" class="settings-status" role="status">Checking whether database reset is enabled…</p>
     </section>
   </main>
 </body>

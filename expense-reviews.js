@@ -3,6 +3,7 @@ import { assessExpense, budgetConfig, bucketId, resolveBudget, supportedCurrency
 import { makeSandboxWorker } from './sandbox.js';
 import { expenseWorkspaceFiles } from './expense-workspace.js';
 import { makeContextConnectors, normalizeCompany } from './expense-context.js';
+import { openExpenseLedger } from './expense-ledger.js';
 import { canReview } from './users.js';
 import { makeReviewMemory, reviewMemoryTopics } from './review-memory.js';
 import { assignLegacyExpenseOwners } from './legacy-expense-owners.js';
@@ -32,9 +33,11 @@ function manualExpense(input, employeeReference) {
 }
 
 function demoExpenseReview({ expense, published }) {
-  const text = [expense.memo, expense.receiptText, expense.categoryHint].join(' ');
+  const foodHint = /^food$/i.test(expense.categoryHint);
+  const text = [expense.memo, expense.receiptText, foodHint ? '' : expense.categoryHint].join(' ');
+  const clientDinner = foodHint ? /\bclient\s+(?:dinners?|meals?)\b/i.test(text) : /\b(?:dinner|food|meal)\b/i.test(text);
   const category = /\b(?:alcohol|beer|wine|liquor)\b/i.test(text) ? 'Alcohol' :
-    /\b(?:dinner|food|meal)\b/i.test(text) ? 'Client dinners' : expense.categoryHint || 'Uncategorized';
+    clientDinner ? 'Client dinners' : foodHint ? 'Food' : expense.categoryHint || 'Uncategorized';
   const normalized = category.toLowerCase();
   const candidates = published.flatMap((policy) => policy.rules.flatMap((rule, ruleIndex) =>
     (rule.category.toLowerCase() === normalized ||
@@ -83,7 +86,8 @@ export async function makeExpenses({ storage, serialize, getPolicies, getPolicyV
   const contextKey = 'company/context.json';
   const budgets = budgetConfig(env.EXPENSE_BUDGETS_JSON, storage.mode);
   const lookupContext = makeContextConnectors(env);
-  let entries = await storage.read(stateKey) || {};
+  const stored = await storage.read(stateKey) || {};
+  let entries = Object.hasOwn(stored, 'version') ? (await openExpenseLedger(storage, '', stored)).entries : stored;
   if (env.BASKIN_LEGACY_EXPENSE_OWNERS_FILE) {
     const migrated = await assignLegacyExpenseOwners(entries, auth, env.BASKIN_LEGACY_EXPENSE_OWNERS_FILE);
     if (migrated !== entries) await storage.write(stateKey, migrated);
