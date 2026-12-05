@@ -137,13 +137,17 @@ async function createCompany({ storage, settings }) {
     return result;
   }
 
-  async function updateCatalog(entry, publishedChange = false) {
+  async function saveCatalog(policies, publishedChange) {
     const next = {
       publishedVersion: catalog.publishedVersion + Number(publishedChange),
-      policies: { ...catalog.policies, [entry.id]: entry },
+      policies,
     };
     await storage.write(catalogKey, next);
     catalog = next;
+  }
+
+  function updateCatalog(entry, publishedChange = false) {
+    return saveCatalog({ ...catalog.policies, [entry.id]: entry }, publishedChange);
   }
 
   function queueReview(entry) {
@@ -223,8 +227,13 @@ async function createCompany({ storage, settings }) {
   }
 
   async function mutate(entry, method, action, data, reviewer) {
-    if (entry?.archived) fail(409, 'This policy is archived.');
     if (entry && data.revisionId !== entry.draftId) fail(409, 'This draft changed. Reload the policy.');
+    if (action === 'delete') {
+      const { [entry.id]: removed, ...remaining } = catalog.policies;
+      await saveCatalog(remaining, !!removed.publishedId && !removed.archived);
+      return { id: entry.id };
+    }
+    if (entry?.archived) fail(409, 'This policy is archived.');
     if (method === 'DELETE') {
       await updateCatalog({ ...entry, archived: true, archivedBy: reviewer.id }, !!entry.publishedId);
       return { id: entry.id };
@@ -428,7 +437,7 @@ async function createCompany({ storage, settings }) {
       if (!revision) fail(404, 'Revision not found.');
       return json(res, revision);
     }
-    const match = path.match(/^\/api\/policies\/([0-9a-f-]{36})(?:\/(publish|revalidate|answer))?$/);
+    const match = path.match(/^\/api\/policies\/([0-9a-f-]{36})(?:\/(publish|revalidate|answer|delete))?$/);
     if (req.method === 'GET' && match && !match[2]) {
       const snapshot = catalog;
       const entry = snapshot.policies[match[1]];

@@ -157,6 +157,7 @@ function renderEditor() {
   $('policy-text').readOnly = archived;
   $('save').hidden = archived;
   $('archive').hidden = !selected || archived;
+  $('delete-policy').hidden = !selected;
   $('status').hidden = !selected;
   $('status').textContent = selected ? stateOf(selected) : '';
   const answers = selected?.draft?.answers || [];
@@ -224,13 +225,13 @@ async function action(name, data, message) {
   let suffix = '';
   if (name === 'save' && current) method = 'PATCH';
   if (name === 'archive') method = 'DELETE';
-  if (['publish', 'answer', 'revalidate'].includes(name)) suffix = '/' + name;
+  if (['publish', 'answer', 'revalidate', 'delete'].includes(name)) suffix = '/' + name;
   busy = true;
   ++refreshToken;
   $('editor').querySelectorAll('input, textarea, button').forEach((node) => { node.disabled = true; });
   try {
     const next = await api(path + suffix, method, { ...data, revisionId: current?.draftId });
-    selected = name === 'archive' ? null : next;
+    selected = ['archive', 'delete'].includes(name) ? null : next;
     renderEditor();
     notice(message);
     await refreshList();
@@ -239,6 +240,7 @@ async function action(name, data, message) {
   } finally {
     busy = false;
     $('editor').querySelectorAll('input, textarea, button').forEach((node) => { node.disabled = false; });
+    if (!selected) $('title').focus();
   }
 }
 
@@ -256,6 +258,12 @@ $('policy-status').addEventListener('change', list);
 $('archive').addEventListener('click', () => {
   if (window.confirm('Archive this policy? It will no longer apply to future expenses.')) {
     action('archive', {}, 'Policy archived.');
+  }
+});
+$('delete-policy').addEventListener('click', () => {
+  if (!selected || busy) return;
+  if (window.confirm('Delete “' + selected.title + '” from the policy library? It will stop applying to future expenses.')) {
+    action('delete', {}, 'Policy deleted.');
   }
 });
 await refreshList().catch((error) => notice(error.message, true));

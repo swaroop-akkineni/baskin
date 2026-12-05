@@ -45,6 +45,8 @@ textarea, select { font: inherit; }
 }
 
 .quiet:hover:enabled { background: var(--ice); }
+.quiet.danger { color: #862d27; }
+.quiet.danger:hover:enabled { background: #fff1ed; }
 
 .filter {
   display: flex;

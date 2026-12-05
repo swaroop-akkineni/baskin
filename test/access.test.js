@@ -218,6 +218,36 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   await request(questionPath, { ...isolated, method: 'POST', body: question, status: 404 });
   await request(inbox, { origin: secondWorkspace, cookie: reviewer, status: 401 });
 
+  const deletePath = '/api/policies/' + policy.id + '/delete';
+  const deletion = { method: 'POST', body: { revisionId: policy.draftId } };
+  await request(deletePath, { ...deletion, cookie: alice, status: 403 });
+  await request(deletePath, { ...deletion, ...isolated, status: 404 });
+  await request(deletePath, { ...deletion, cookie: reviewer, body: { revisionId: randomUUID() }, status: 409 });
+  await request(deletePath, { ...deletion, cookie: reviewer });
+  assert.deepEqual((await (await request('/api/policies', { cookie: reviewer })).json()).policies, []);
+  await request('/api/policies/' + policy.id, { cookie: reviewer, status: 404 });
+  await request('/api/policies/' + policy.id + '/revisions/' + policy.draftId, { cookie: reviewer, status: 404 });
+  const past = await (await request(inbox + '/' + approved.id, { cookie: bobby })).json();
+  assert.equal(past.status, 'approved');
+  assert.deepEqual(past.report.policies, bobbyExpense.report.policies);
+
+  const afterDeletion = await (await request(inbox, {
+    cookie: bobby, method: 'POST', status: 202,
+    body: { merchant: 'Bobby Bistro', amountMinor: 1000, currency: 'USD', memo: 'Client dinner', receiptText: 'Pasta $10' },
+  })).json();
+  await waitFor(inbox + '/' + afterDeletion.expense.id, bobby, 'needs_review');
+
+  const archivedPolicy = await (await request('/api/policies', {
+    cookie: reviewer, method: 'POST', status: 201,
+    body: { title: 'Archived meals draft', text: 'Client dinners are reimbursable.' },
+  })).json();
+  const archivedPath = '/api/policies/' + archivedPolicy.id;
+  const archivedRevision = { revisionId: archivedPolicy.draftId };
+  await request(archivedPath, { cookie: reviewer, method: 'DELETE', body: archivedRevision });
+  assert.equal((await (await request(archivedPath, { cookie: reviewer })).json()).archived, true);
+  await request(archivedPath + '/delete', { cookie: reviewer, method: 'POST', body: archivedRevision });
+  await request(archivedPath, { cookie: reviewer, status: 404 });
+
   const logout = await request('/api/session', { cookie: alice, method: 'DELETE' });
   assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);
   await request(inbox, { cookie: alice, status: 401 });
