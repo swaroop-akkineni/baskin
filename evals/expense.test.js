@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { assessExpense, resolveBudget } from '../expense-decision.js';
-import { withExpenseWorkspace } from '../expense-workspace.js';
+import { expenseWorkspaceFiles, withExpenseWorkspace } from '../expense-workspace.js';
 import { makeSandboxWorker } from '../sandbox.js';
 import { makeStorage } from '../storage.js';
 import { cases } from './expense-cases.js';
@@ -141,11 +141,11 @@ for (const fixture of [...cases, ...companyExpenseCases]) {
       },
     };
     const workspace = companyWorkspace(storage, 'eval-' + (fixture.company ?? 'demo') + '-' + runId);
-    await withExpenseWorkspace({
-      storage: workspace, published: [fixture.policy], evidence: fixture.records,
-    }, async ([mount]) => {
-      assert.equal(mount.readOnly, true);
-      assert.ok(mount.subdirectory.startsWith('orgs/' + workspace.id + '/expense-workspaces/'));
+    async function runReview(mount) {
+      if (mount) {
+        assert.equal(mount.readOnly, true);
+        assert.ok(mount.subdirectory.startsWith('orgs/' + workspace.id + '/expense-workspaces/'));
+      }
       const input = join(dir, 'input.json');
       const output = join(dir, 'output.json');
       const payload = { expense: fixture.expense, reviewId: randomUUID() };
@@ -157,7 +157,7 @@ for (const fixture of [...cases, ...companyExpenseCases]) {
           instructionsPath: new URL('../agent/expense-instructions.md', import.meta.url),
           extraEnv: fixture.web ? { BASKIN_EVAL_SEARCH_FIXTURE: JSON.stringify({ results: { web: [fixture.web] } }) } : {},
         });
-        report = await run(payload, [mount]);
+        report = await run(payload, [], expenseWorkspaceFiles({ published: [fixture.policy], evidence: fixture.records }));
       } else {
         await writeFile(input, JSON.stringify(payload));
         await promisify(execFile)(process.execPath, [worker, input, output, instructions], {
@@ -199,7 +199,11 @@ for (const fixture of [...cases, ...companyExpenseCases]) {
           'USD', decision.eligibleMinor, decision.budgetBucket);
         assert.equal(allocation.approvedMinor, fixture.approvedMinor ?? fixture.expense.amountMinor);
       }
-    });
+    }
+    if (archil) await runReview();
+    else await withExpenseWorkspace({
+      storage: workspace, published: [fixture.policy], evidence: fixture.records,
+    }, ([mount]) => runReview(mount));
   });
 }
 

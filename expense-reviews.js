@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { assessExpense, budgetConfig, bucketId, resolveBudget, supportedCurrency } from './expense-decision.js';
 import { makeSandboxWorker } from './sandbox.js';
-import { withExpenseWorkspace } from './expense-workspace.js';
+import { expenseWorkspaceFiles } from './expense-workspace.js';
 import { makeContextConnectors, normalizeCompany } from './expense-context.js';
 import { canReview } from './users.js';
 
@@ -74,12 +74,12 @@ function currentJustification(entry) {
         text: entry.report?.reason || 'The available record has no review explanation.' });
 }
 
-export async function makeExpenses({ storage, serialize, getPolicies, getPolicyVersion, ramp, auth }) {
+export async function makeExpenses({ storage, serialize, getPolicies, getPolicyVersion, ramp, auth, env = process.env }) {
   const stateKey = 'expenses/state.json';
   const receiptKey = (id) => 'expenses/receipts/' + id;
   const contextKey = 'company/context.json';
-  const budgets = budgetConfig(process.env.EXPENSE_BUDGETS_JSON, storage.mode);
-  const lookupContext = makeContextConnectors();
+  const budgets = budgetConfig(env.EXPENSE_BUDGETS_JSON, storage.mode);
+  const lookupContext = makeContextConnectors(env);
   let entries = await storage.read(stateKey) || {};
   let queue = Promise.resolve();
   const jobs = new Set();
@@ -110,7 +110,7 @@ export async function makeExpenses({ storage, serialize, getPolicies, getPolicyV
     kind: 'expense',
     entry: new URL('./expense-worker.js', import.meta.url),
     instructionsPath: new URL('./agent/expense-instructions.md', import.meta.url),
-    extraEnv: { ...(process.env.YOU_API_KEY && { YOU_API_KEY: process.env.YOU_API_KEY }) },
+    extraEnv: { ...(env.YOU_API_KEY && { YOU_API_KEY: env.YOU_API_KEY }) },
   });
 
   async function save(entry) {
@@ -156,7 +156,7 @@ export async function makeExpenses({ storage, serialize, getPolicies, getPolicyV
         const input = { reviewId: entry.reviewId, expense: expenseSummary, contextStatus,
           ...(receiptImage && { receiptContentType: entry.receipt.contentType }) };
         const raw = storage.mode === 'local' ? await run({ expense, published }) :
-          await withExpenseWorkspace({ storage, published, evidence, receiptImage }, (mounts) => run(input, mounts));
+          await run(input, [], expenseWorkspaceFiles({ published, evidence, receiptImage }));
         const receiptExtract = receiptImage && typeof raw.receiptExtract === 'string' ? raw.receiptExtract.trim().slice(0, 4000) : '';
         if (receiptExtract) {
           evidence.push({ id: 'expense-receipt-image', system: 'expense', title: 'Text extracted from the receipt image', text: receiptExtract });

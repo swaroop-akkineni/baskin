@@ -97,9 +97,9 @@ After `npm ci`, run `npm test` to check the expense API with a MongoDB test doub
 
 ## Run with Archil
 
-Use Node.js 24 LTS and install the pinned Archil SDK with `npm ci`. Create or select an Archil-managed disk in a region that supports Persistent Sandboxes. Copy `.env.example` to `.env` and set `ARCHIL_API_KEY`, `ARCHIL_REGION`, `ARCHIL_DISK_ID`, and `MODEL_API_KEY`. The validator uses an OpenAI-compatible Chat Completions endpoint. Set `MODEL_BASE_URL` and `MODEL_ID` to use another compatible endpoint or model. The sandbox needs outbound access to that endpoint.
+Use Node.js 24 LTS and install the pinned Archil SDK with `npm ci`. Create or select an Archil-managed disk in a region that supports Persistent Sandboxes. Copy `.env.example` to `.env` and set `ARCHIL_API_KEY`, `ARCHIL_REGION`, `ARCHIL_DISK_ID`, `ARCHIL_S3_ACCESS_KEY_ID`, `ARCHIL_S3_SECRET_ACCESS_KEY`, and `MODEL_API_KEY`. Create the S3 credential pair as an authorized user of the disk. The validator uses an OpenAI-compatible Chat Completions endpoint. Set `MODEL_BASE_URL` and `MODEL_ID` to use another compatible endpoint or model. The sandbox needs outbound access to that endpoint.
 
-Run one app server per organization and disk catalog. The server binds to loopback by default. For HTTPS deployments, configure `SESSION_SECURE=true` and `PUBLIC_ORIGIN` to match the public URL.
+The server binds to loopback by default. For HTTPS deployments, configure `SESSION_SECURE=true` and `PUBLIC_ORIGIN` to match the public URL.
 
 The app server uses Archil's S3-compatible object API for the catalog, revisions, and reviews. It starts an independent sandbox per review and uploads the input snapshot into the sandbox's own Archil-backed filesystem. The worker returns cited findings and extracted rules. The server checks them, stores the result, and deletes the sandbox. Pending reviews are recorded in the catalog and requeued on server restart. Each publish checks that the review matches the draft and current published policy set.
 
@@ -107,18 +107,46 @@ The legacy MongoDB reimbursement API remains available for older records. New ap
 
 ## Company workspaces
 
-The company storage interface scopes every policy, expense, receipt, and
-company evidence operation to its company prefix. It accepts relative keys and
-creates review mounts only from that company’s staging directory. An expense
-sandbox receives a read-only snapshot of the company’s published policies and
-the evidence selected for that review.
+One API can host multiple companies. Each account has a server-side
+`companyId` and role. The API derives the workspace from the authenticated
+account and uses that company’s disk-specific S3 credentials. The Archil API
+key is used to launch and manage review sandboxes. Each sandbox receives an
+uploaded packet of published policies and expense evidence, without storage
+credentials or a company disk mount.
 
-The server selects its workspace at startup using `POLICY_ORG`. For separate
-company deployments, configure each company’s account file, connector
-credentials, and legacy MongoDB database. Companies can share an Archil disk
-through the scoped interface. To isolate tenants at the provider boundary,
-configure a separate Archil disk and credentials scoped to that disk for each
-company.
+Set `BASKIN_COMPANIES_FILE=.data/companies.json` to use a company registry.
+Keep the registry private because it contains credentials. Each entry needs its
+own Archil disk and a credential pair generated for that disk.
+
+```json
+[
+  {
+    "id": "acme",
+    "diskId": "dsk-example",
+    "region": "aws-us-east-1",
+    "accessKeyId": "<disk S3 access key ID>",
+    "secretAccessKey": "<disk S3 secret access key>"
+  }
+]
+```
+
+Set `BASKIN_COMPANY_ID=acme` when running `user-add.js` for that company.
+For existing single-company deployments, accounts without `companyId`
+inherit the sole configured company and the existing object paths stay intact.
+When moving a company to a new disk, copy its existing `orgs/<company>/`
+objects before pointing its registry entry at the new disk.
+
+For Ramp, add a `ramp` object to the company entry with `businessId`,
+`webhookSecret`, and either `accessToken` or `clientId` and `clientSecret`.
+Set its webhook URL to `/webhooks/ramp/<company-id>`. The server checks both
+the signing secret and the Ramp business before accepting a review event.
+Company entries may also set `context.financeUrl`, `context.financeToken`,
+`context.hrUrl`, `context.hrToken`, and a `budget` object in the same format
+as `EXPENSE_BUDGETS_JSON`. In registry mode each company has its own legacy
+MongoDB database named `baskin_<company-id>`.
+
+To test Archil’s cross-disk denial using disposable disks, run
+`BASKIN_TEST_ARCHIL_ISOLATION=1 node --env-file=.env --test test/company-isolation.test.js`.
 
 ## Customize the review agent
 
@@ -149,12 +177,10 @@ client dinner with a business purpose and itemized receipt text. The local demo
 budget starts at USD 40. The first qualifying expense can be partially approved
 for USD 40. Local mode uses a deterministic reviewer.
 
-Each Archil expense review starts a **new sandbox**, including retries.
-Configure a distinct `ARCHIL_DISK_ID` per organization. The server stages the
-published policy snapshot and selected receipt, company, finance, and HR
-records under a unique job subdirectory on that disk. The sandbox mounts only
-that subdirectory at `/context` with read-only access. Its separate workspace
-at `/workspace` is writable.
+Each Archil expense review starts a **new sandbox**, including retries. The
+server uploads the published policy snapshot and selected receipt, company,
+finance, and HR records to the sandbox's own filesystem under
+`/workspace/context`.
 
 The model starts with the expense summary and a catalog page of record titles
 and policy categories. It can call `context_catalog` for more entries,
@@ -164,8 +190,7 @@ evidence into a structured decision without exposing research tools.
 Adapters should supply concise, relevant records instead of exporting raw
 tables. The worker verifies that the agent consulted its cited records, and
 the server verifies policy and evidence citations before applying budget
-limits. The sandbox is deleted after the run, and the server removes the
-staged objects.
+limits. Archil deletes the sandbox and its input packet after the run.
 
 - Set `YOU_API_KEY` to enable You.com search in Archil mode. The search tool
   sends the merchant name in a fixed public query. It does not send receipts,
@@ -242,10 +267,10 @@ actual Archil sandbox for every case. Use Node.js 24 and set `ARCHIL_API_KEY`,
 EXPENSE_EVAL_ARCHIL=1 node --env-file-if-exists=.env --test evals/expense.test.js
 ```
 
-The Archil isolation eval stages two company workspaces
-on the same disk and checks what each sandbox can read.
-With no `ARCHIL_DISK_ID`, it creates and removes a disposable disk. With a
-configured disk ID, it removes only the eval's own staged objects. Live eval
-logs show sandbox creation, readiness, and cleanup for each case.
+Live model evals upload their input packet the same way as expense reviews.
+The separate mount isolation probe stages two workspaces and verifies what each
+sandbox can read. With no `ARCHIL_DISK_ID`, the harness creates and removes a
+disposable disk for the probe. Live eval logs show sandbox creation, readiness,
+and cleanup for each case.
 
 New review submissions use `POST /api/expense-reviews` with JSON for text-only expenses or multipart form data for image receipts. The legacy multipart API remains at `/api/expenses`. Review decisions are saved in Baskin and do not initiate payments or write back to Ramp.

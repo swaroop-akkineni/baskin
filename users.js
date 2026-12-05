@@ -45,6 +45,7 @@ export async function readUsers(path = usersPath()) {
     const binding = account.ramp && rampKey(account.ramp.businessId, account.ramp.userId);
     if (!uuid(account.id) || ids.has(account.id) || typeof account.username !== 'string' ||
         !handlePattern.test(account.username) || names.has(account.username) ||
+        (account.companyId !== undefined && (typeof account.companyId !== 'string' || !/^[a-z0-9_-]+$/i.test(account.companyId))) ||
         !roles.has(account.role) || typeof account.name !== 'string' || !account.name.trim() || account.name.length > 100 ||
         !/^[0-9a-f]{32}$/.test(account.salt) || !/^[0-9a-f]{64}$/.test(account.passwordHash) ||
         (account.ramp && (account.role !== 'submitter' || !binding || bindings.has(binding)))) {
@@ -57,7 +58,7 @@ export async function readUsers(path = usersPath()) {
   return accounts;
 }
 
-export const publicUser = ({ id, username, name, role }) => ({ id, username, name, role });
+export const publicUser = ({ id, username, name, role, companyId }) => ({ id, username, name, role, companyId });
 export const canReview = (user) => user.role === 'reviewer';
 
 export function makeAuth(accounts, secure = process.env.SESSION_SECURE === 'true') {

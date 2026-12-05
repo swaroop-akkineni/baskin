@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-export async function withExpenseWorkspace({ storage, published, evidence, receiptImage }, run) {
-  const prefix = 'expense-workspaces/' + randomUUID();
+export function expenseWorkspaceFiles({ published, evidence, receiptImage }) {
   const records = [
     ...published.map((policy) => ({
       id: policy.id,
@@ -25,10 +24,18 @@ export async function withExpenseWorkspace({ storage, published, evidence, recei
     return { record, descriptor };
   });
   const manifest = byFile.map(({ descriptor }) => descriptor);
-  const writes = [
-    ...byFile.map(({ record, descriptor }) => [prefix + '/' + descriptor.path, record]),
-    [prefix + '/catalog.json', manifest],
-  ];
+  return {
+    ...Object.fromEntries(byFile.map(({ record, descriptor }) => [descriptor.path, Buffer.from(JSON.stringify(record))])),
+    'catalog.json': Buffer.from(JSON.stringify(manifest)),
+    ...(receiptImage && { 'receipt-image': receiptImage }),
+  };
+}
+
+export async function withExpenseWorkspace({ storage, published, evidence, receiptImage }, run) {
+  const prefix = 'expense-workspaces/' + randomUUID();
+  const files = expenseWorkspaceFiles({ published, evidence, receiptImage });
+  const writes = Object.entries(files).filter(([path]) => path !== 'receipt-image')
+    .map(([path, contents]) => [prefix + '/' + path, JSON.parse(contents)]);
   const receiptPath = prefix + '/receipt-image';
   try {
     // Batch the staging writes and wait for all in-flight writes before cleaning up.

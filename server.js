@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { makeReviewer } from './review.js';
-import { makeStorage } from './storage.js';
-import { companyWorkspace } from './company-workspace.js';
+import { loadCompanies } from './companies.js';
 import { MongoClient } from 'mongodb';
 import { makeExpenseRoutes, readForm, readReceipt } from './expenses.js';
 import { makeReimbursementReviews } from './reimbursement-reviews.js';
@@ -12,112 +11,21 @@ import { makeExpenses } from './expense-reviews.js';
 import { makeRampClient, rampEvent } from './ramp.js';
 import { canReview, makeAuth, readUsers } from './users.js';
 
-const storage = companyWorkspace(await makeStorage(), process.env.POLICY_ORG || 'demo');
-const auth = makeAuth(await readUsers());
+const companyConfigs = await loadCompanies();
+const configuredCompanies = !!process.env.BASKIN_COMPANIES_FILE;
+const defaultCompany = companyConfigs.size === 1 ? companyConfigs.keys().next().value : undefined;
+const accounts = (await readUsers()).map((account) => ({ ...account, companyId: account.companyId ?? defaultCompany }));
+if (accounts.some((account) => !companyConfigs.has(account.companyId))) throw new Error('Each account requires a configured company');
+const auth = makeAuth(accounts);
 const extractReceipt = configuredReceiptExtractor();
 const extractingReceipts = new Set();
-const reviewPolicy = await makeReviewer(storage.mode);
+const publicOrigin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null;
 const mongo = new MongoClient(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017', {
   serverSelectionTimeoutMS: 3000,
   connectTimeoutMS: 3000,
   socketTimeoutMS: 10000,
   writeConcern: { w: 'majority' },
 });
-const expenseDb = mongo.db(process.env.MONGODB_DATABASE || 'reimbursement_mock');
-const legacyCollection = expenseDb.collection('expenses');
-const databaseResetEnabled = process.env.BASKIN_ENABLE_DATABASE_RESET === 'true';
-const catalogKey = 'policies/catalog.json';
-const revisionKey = (id, revision) => 'policies/' + id + '/revisions/' + revision + '.json';
-const reviewKey = (id, review) => 'policies/' + id + '/reviews/' + review + '.json';
-let catalog = await storage.read(catalogKey) || { publishedVersion: 0, policies: {} };
-let writes = Promise.resolve();
-let reviewQueue = Promise.resolve();
-const activeJobs = new Set();
-const rampSecret = process.env.RAMP_WEBHOOK_SECRET;
-const challengeKey = 'integrations/ramp-verification.json';
-const publicOrigin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null;
-
-function serialize(task) {
-  const result = writes.then(task);
-  writes = result.catch(() => {});
-  return result;
-}
-
-async function updateCatalog(entry, publishedChange = false) {
-  const next = {
-    publishedVersion: catalog.publishedVersion + Number(publishedChange),
-    policies: { ...catalog.policies, [entry.id]: entry },
-  };
-  await storage.write(catalogKey, next);
-  catalog = next;
-}
-
-function queueReview(entry) {
-  return {
-    ...entry,
-    reviewId: randomUUID(),
-    reviewVersion: catalog.publishedVersion,
-    status: 'queued',
-  };
-}
-
-function startReview(entry, snapshot = catalog) {
-  if (activeJobs.has(entry.reviewId)) return;
-  activeJobs.add(entry.reviewId);
-  reviewQueue = reviewQueue.then(async () => {
-    const current = catalog.policies[entry.id];
-    if (current?.reviewId === entry.reviewId && !current.archived) await runReview(entry, snapshot);
-  }).catch((error) => {
-    console.error('Could not save review', entry.reviewId, error.name);
-  }).finally(() => activeJobs.delete(entry.reviewId));
-}
-
-async function runReview(entry, snapshot) {
-  let review;
-  try {
-    const draft = await storage.read(revisionKey(entry.id, entry.draftId));
-    const published = await publishedPolicies(snapshot, entry.id);
-    if (!draft) throw new Error('Missing draft');
-    review = await reviewPolicy({ reviewId: entry.reviewId, draft, published });
-  } catch (error) {
-    console.error('Validation failed', entry.reviewId, error.name);
-    review = { error: 'Validation failed. Retry this draft.' };
-  }
-  await serialize(async () => {
-    const current = catalog.policies[entry.id];
-    if (current?.reviewId !== entry.reviewId || current.archived) return;
-    const status = review.error ? 'failed' : review.findings.length ? 'questions' : 'ready';
-    await storage.write(reviewKey(entry.id, entry.reviewId), {
-      ...review, id: entry.reviewId, revisionId: entry.draftId,
-      publishedVersion: entry.reviewVersion,
-    });
-    await updateCatalog({ ...current, status });
-  });
-}
-
-function publishedPolicies(snapshot, excludeId) {
-  return Promise.all(Object.values(snapshot.policies)
-    .filter((item) => item.id !== excludeId && !item.archived && item.publishedId)
-    .map(async (item) => {
-      const revision = await storage.read(revisionKey(item.id, item.publishedId));
-      const publishedReview = await storage.read(reviewKey(item.id, item.publishedReviewId));
-      if (!revision || !publishedReview?.rules) throw new Error('Missing published policy data');
-      return { ...revision, rules: publishedReview.rules };
-    }));
-}
-
-const expenses = await makeExpenses({
-  storage, serialize, auth, ramp: makeRampClient(),
-  getPolicyVersion: () => catalog.publishedVersion,
-  async getPolicies() {
-    const snapshot = catalog;
-    return { version: snapshot.publishedVersion, published: await publishedPolicies(snapshot) };
-  },
-});
-const legacyReviews = makeReimbursementReviews(legacyCollection, expenses);
-const handleExpense = makeExpenseRoutes(legacyCollection, () => expenseDb.command({ ping: 1 }), extractReceipt, legacyReviews);
-if (process.env.MONGODB_URI) legacyReviews.start();
-
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -154,78 +62,6 @@ function field(value, label, max) {
     fail(400, label + ' must be between 1 and ' + max + ' characters.');
   }
   return value;
-}
-
-async function details(entry, snapshot = catalog) {
-  const [draft, published, review] = await Promise.all([
-    storage.read(revisionKey(entry.id, entry.draftId)),
-    entry.publishedId ? storage.read(revisionKey(entry.id, entry.publishedId)) : null,
-    entry.reviewId && entry.status !== 'queued' ? storage.read(reviewKey(entry.id, entry.reviewId)) : null,
-  ]);
-  const stale = !!review && review.publishedVersion !== snapshot.publishedVersion && entry.draftId !== entry.publishedId;
-  return { ...entry, draft, published, review, stale };
-}
-
-async function mutate(entry, method, action, data, reviewer) {
-  if (entry?.archived) fail(409, 'This policy is archived.');
-  if (entry && data.revisionId !== entry.draftId) fail(409, 'This draft changed. Reload the policy.');
-  if (method === 'DELETE') {
-    await updateCatalog({ ...entry, archived: true, archivedBy: reviewer.id }, !!entry.publishedId);
-    return { id: entry.id };
-  }
-  if (action === 'publish') {
-    if (entry.draftId === entry.publishedId) fail(409, 'This revision is already published.');
-    if (entry.status !== 'ready') fail(409, 'Resolve the validation findings before publishing.');
-    if (entry.reviewVersion !== catalog.publishedVersion) {
-      fail(409, 'Published policies changed. Revalidate this draft.');
-    }
-    const review = await storage.read(reviewKey(entry.id, entry.reviewId));
-    if (!review || review.revisionId !== entry.draftId || review.publishedVersion !== catalog.publishedVersion ||
-        review.error || review.findings.length) fail(409, 'A clear review is required.');
-    const published = {
-      ...entry, publishedId: entry.draftId, publishedReviewId: entry.reviewId,
-      publishedAt: new Date().toISOString(), publishedBy: reviewer.id,
-    };
-    await updateCatalog(published, true);
-    return details(published);
-  }
-  if (action === 'revalidate') {
-    if (entry.draftId === entry.publishedId) fail(409, 'Save a new draft first.');
-    if (entry.status === 'queued' && activeJobs.has(entry.reviewId) &&
-        entry.reviewVersion === catalog.publishedVersion) return details(entry);
-    const next = queueReview(entry);
-    await updateCatalog(next);
-    startReview(next);
-    return details(next);
-  }
-
-  const previous = entry ? await storage.read(revisionKey(entry.id, entry.draftId)) : null;
-  const title = field(data.title, 'Title', 120).trim();
-  const text = field(data.text, 'Policy text', 10_000);
-  let answers = previous?.text === text ? previous.answers : [];
-  if (action === 'answer') {
-    const review = await storage.read(reviewKey(entry.id, entry.reviewId));
-    if (entry.status !== 'questions' || data.reviewId !== entry.reviewId ||
-        !Array.isArray(data.answers) || data.answers.length !== review?.findings.length) {
-      fail(409, 'Reload and answer the questions from the current review.');
-    }
-    if (previous.title !== title || previous.text !== text) fail(409, 'Save policy edits before answering.');
-    answers = [...previous.answers, ...review.findings.map(({ question }, index) => ({
-      question, answer: field(data.answers[index], 'Answer', 1500),
-    }))];
-    if (answers.length > 30) fail(400, 'Fold earlier answers into the policy text before continuing.');
-  }
-  const policyId = entry?.id || randomUUID();
-  const revision = {
-    id: randomUUID(), parentId: previous?.id || null, title, text, answers,
-    createdAt: new Date().toISOString(), createdBy: reviewer.id,
-  };
-  const revisionIds = [revision.id, ...(entry?.revisionIds ?? (entry ? [entry.draftId] : []))];
-  const next = queueReview({ ...entry, id: policyId, title, draftId: revision.id, revisionIds, updatedAt: revision.createdAt });
-  await storage.write(revisionKey(policyId, revision.id), revision);
-  await updateCatalog(next);
-  startReview(next);
-  return details(next);
 }
 
 function json(res, data, status = 200) {
@@ -268,53 +104,210 @@ function requireReviewer(user) {
   if (!canReview(user)) fail(403, 'Reviewer access is required.');
 }
 
-const server = createServer(async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', contentSecurityPolicy);
-  try {
-    const { pathname: path, search } = new URL(req.url, 'http://localhost');
-    if (req.method === 'POST' && path === '/webhooks/ramp') {
-      if (!rampSecret) fail(503, 'Ramp webhook intake is not configured.');
-      const event = rampEvent(await readRaw(req), req.headers['x-ramp-signature'], rampSecret, process.env.RAMP_BUSINESS_ID);
-      if (!event) return json(res, { ignored: true });
-      if (event.challenge) {
-        await storage.write(challengeKey, { challenge: event.challenge, receivedAt: new Date().toISOString() });
-        return json(res, { received: true });
+async function createCompany({ storage, settings }) {
+  const reviewPolicy = await makeReviewer(storage.mode);
+  const companyAuth = {
+    getUser(id) {
+      const user = auth.getUser(id);
+      return user?.companyId === storage.id ? user : undefined;
+    },
+    employeeReference: (id) => auth.employeeReference(id),
+    rampOwner(business, id) {
+      const userId = auth.rampOwner(business, id);
+      return companyAuth.getUser(userId) ? userId : null;
+    },
+  };
+  const expenseDb = mongo.db(configuredCompanies ? 'baskin_' + storage.id : process.env.MONGODB_DATABASE || 'reimbursement_mock');
+  const legacyCollection = expenseDb.collection('expenses');
+  const databaseResetEnabled = process.env.BASKIN_ENABLE_DATABASE_RESET === 'true';
+  const catalogKey = 'policies/catalog.json';
+  const revisionKey = (id, revision) => 'policies/' + id + '/revisions/' + revision + '.json';
+  const reviewKey = (id, review) => 'policies/' + id + '/reviews/' + review + '.json';
+  let catalog = await storage.read(catalogKey) || { publishedVersion: 0, policies: {} };
+  let writes = Promise.resolve();
+  let reviewQueue = Promise.resolve();
+  const activeJobs = new Set();
+  const rampSecret = settings.RAMP_WEBHOOK_SECRET;
+  const challengeKey = 'integrations/ramp-verification.json';
+
+
+  function serialize(task) {
+    const result = writes.then(task);
+    writes = result.catch(() => {});
+    return result;
+  }
+
+  async function updateCatalog(entry, publishedChange = false) {
+    const next = {
+      publishedVersion: catalog.publishedVersion + Number(publishedChange),
+      policies: { ...catalog.policies, [entry.id]: entry },
+    };
+    await storage.write(catalogKey, next);
+    catalog = next;
+  }
+
+  function queueReview(entry) {
+    return {
+      ...entry,
+      reviewId: randomUUID(),
+      reviewVersion: catalog.publishedVersion,
+      status: 'queued',
+    };
+  }
+
+  function startReview(entry, snapshot = catalog) {
+    if (activeJobs.has(entry.reviewId)) return;
+    activeJobs.add(entry.reviewId);
+    reviewQueue = reviewQueue.then(async () => {
+      const current = catalog.policies[entry.id];
+      if (current?.reviewId === entry.reviewId && !current.archived) await runReview(entry, snapshot);
+    }).catch((error) => {
+      console.error('Could not save review', entry.reviewId, error.name);
+    }).finally(() => activeJobs.delete(entry.reviewId));
+  }
+
+  async function runReview(entry, snapshot) {
+    let review;
+    try {
+      const draft = await storage.read(revisionKey(entry.id, entry.draftId));
+      const published = await publishedPolicies(snapshot, entry.id);
+      if (!draft) throw new Error('Missing draft');
+      review = await reviewPolicy({ reviewId: entry.reviewId, draft, published });
+    } catch (error) {
+      console.error('Validation failed', entry.reviewId, error.name);
+      review = { error: 'Validation failed. Retry this draft.' };
+    }
+    await serialize(async () => {
+      const current = catalog.policies[entry.id];
+      if (current?.reviewId !== entry.reviewId || current.archived) return;
+      const status = review.error ? 'failed' : review.findings.length ? 'questions' : 'ready';
+      await storage.write(reviewKey(entry.id, entry.reviewId), {
+        ...review, id: entry.reviewId, revisionId: entry.draftId,
+        publishedVersion: entry.reviewVersion,
+      });
+      await updateCatalog({ ...current, status });
+    });
+  }
+
+  function publishedPolicies(snapshot, excludeId) {
+    return Promise.all(Object.values(snapshot.policies)
+      .filter((item) => item.id !== excludeId && !item.archived && item.publishedId)
+      .map(async (item) => {
+        const revision = await storage.read(revisionKey(item.id, item.publishedId));
+        const publishedReview = await storage.read(reviewKey(item.id, item.publishedReviewId));
+        if (!revision || !publishedReview?.rules) throw new Error('Missing published policy data');
+        return { ...revision, rules: publishedReview.rules };
+      }));
+  }
+
+  const expenses = await makeExpenses({
+    storage, serialize, auth: companyAuth, env: settings, ramp: makeRampClient(settings),
+    getPolicyVersion: () => catalog.publishedVersion,
+    async getPolicies() {
+      const snapshot = catalog;
+      return { version: snapshot.publishedVersion, published: await publishedPolicies(snapshot) };
+    },
+  });
+  const legacyReviews = makeReimbursementReviews(legacyCollection, expenses);
+  const handleExpense = makeExpenseRoutes(legacyCollection, () => expenseDb.command({ ping: 1 }), extractReceipt, legacyReviews);
+  if (process.env.MONGODB_URI) legacyReviews.start();
+
+  async function details(entry, snapshot = catalog) {
+    const [draft, published, review] = await Promise.all([
+      storage.read(revisionKey(entry.id, entry.draftId)),
+      entry.publishedId ? storage.read(revisionKey(entry.id, entry.publishedId)) : null,
+      entry.reviewId && entry.status !== 'queued' ? storage.read(reviewKey(entry.id, entry.reviewId)) : null,
+    ]);
+    const stale = !!review && review.publishedVersion !== snapshot.publishedVersion && entry.draftId !== entry.publishedId;
+    return { ...entry, draft, published, review, stale };
+  }
+
+  async function mutate(entry, method, action, data, reviewer) {
+    if (entry?.archived) fail(409, 'This policy is archived.');
+    if (entry && data.revisionId !== entry.draftId) fail(409, 'This draft changed. Reload the policy.');
+    if (method === 'DELETE') {
+      await updateCatalog({ ...entry, archived: true, archivedBy: reviewer.id }, !!entry.publishedId);
+      return { id: entry.id };
+    }
+    if (action === 'publish') {
+      if (entry.draftId === entry.publishedId) fail(409, 'This revision is already published.');
+      if (entry.status !== 'ready') fail(409, 'Resolve the validation findings before publishing.');
+      if (entry.reviewVersion !== catalog.publishedVersion) {
+        fail(409, 'Published policies changed. Revalidate this draft.');
       }
-      const result = await expenses.submitRamp(event);
-      return json(res, { id: result.expense.id, duplicate: result.duplicate }, 202);
+      const review = await storage.read(reviewKey(entry.id, entry.reviewId));
+      if (!review || review.revisionId !== entry.draftId || review.publishedVersion !== catalog.publishedVersion ||
+          review.error || review.findings.length) fail(409, 'A clear review is required.');
+      const published = {
+        ...entry, publishedId: entry.draftId, publishedReviewId: entry.reviewId,
+        publishedAt: new Date().toISOString(), publishedBy: reviewer.id,
+      };
+      await updateCatalog(published, true);
+      return details(published);
     }
-    if (req.method === 'GET' && path === '/healthz' && await handleExpense(req, res, path)) return;
-    if (req.method === 'GET' && path === '/favicon.ico') {
-      res.writeHead(204);
-      return res.end();
+    if (action === 'revalidate') {
+      if (entry.draftId === entry.publishedId) fail(409, 'Save a new draft first.');
+      if (entry.status === 'queued' && activeJobs.has(entry.reviewId) &&
+          entry.reviewVersion === catalog.publishedVersion) return details(entry);
+      const next = queueReview(entry);
+      await updateCatalog(next);
+      startReview(next);
+      return details(next);
     }
-    if (req.method === 'GET' && publicAssets.has(path)) return sendAsset(res, assets.get(path), path);
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-      const expected = publicOrigin || (process.env.SESSION_SECURE === 'true' ? 'https://' : 'http://') + req.headers.host;
-      if (req.headers['sec-fetch-site'] === 'cross-site' ||
-          (req.headers.origin && req.headers.origin !== expected)) fail(403, 'Use the Baskin app to send this request.');
-    }
-    if (req.method === 'POST' && path === '/api/session') {
-      const account = await auth.login(req, res, await readBody(req));
-      if (!account) fail(401, 'Invalid username or password.');
-      return json(res, { user: account });
-    }
-    if (req.method === 'DELETE' && path === '/api/session') {
-      auth.logout(req, res);
-      return json(res, { signedOut: true });
-    }
-    const user = auth.user(req);
-    if (!user) {
-      if (req.method === 'GET' && (assets.get(path)?.type === 'text/html' ||
-          path === '/reimbursements' || path === '/reimbursements/')) {
-        const next = path === '/reimbursements' ? '/reimbursements/' : path;
-        res.writeHead(303, { Location: '/login?next=' + encodeURIComponent(next) });
-        return res.end();
+
+    const previous = entry ? await storage.read(revisionKey(entry.id, entry.draftId)) : null;
+    const title = field(data.title, 'Title', 120).trim();
+    const text = field(data.text, 'Policy text', 10_000);
+    let answers = previous?.text === text ? previous.answers : [];
+    if (action === 'answer') {
+      const review = await storage.read(reviewKey(entry.id, entry.reviewId));
+      if (entry.status !== 'questions' || data.reviewId !== entry.reviewId ||
+          !Array.isArray(data.answers) || data.answers.length !== review?.findings.length) {
+        fail(409, 'Reload and answer the questions from the current review.');
       }
-      fail(401, 'Sign in to Baskin.');
+      if (previous.title !== title || previous.text !== text) fail(409, 'Save policy edits before answering.');
+      answers = [...previous.answers, ...review.findings.map(({ question }, index) => ({
+        question, answer: field(data.answers[index], 'Answer', 1500),
+      }))];
+      if (answers.length > 30) fail(400, 'Fold earlier answers into the policy text before continuing.');
     }
+    const policyId = entry?.id || randomUUID();
+    const revision = {
+      id: randomUUID(), parentId: previous?.id || null, title, text, answers,
+      createdAt: new Date().toISOString(), createdBy: reviewer.id,
+    };
+    const revisionIds = [revision.id, ...(entry?.revisionIds ?? (entry ? [entry.draftId] : []))];
+    const next = queueReview({ ...entry, id: policyId, title, draftId: revision.id, revisionIds, updatedAt: revision.createdAt });
+    await storage.write(revisionKey(policyId, revision.id), revision);
+    await updateCatalog(next);
+    startReview(next);
+    return details(next);
+  }
+
+  for (const entry of Object.values(catalog.policies)) {
+    if (!entry.archived && entry.status === 'queued') {
+      const restarted = await serialize(async () => {
+        const next = queueReview(entry);
+        await updateCatalog(next);
+        return next;
+      });
+      startReview(restarted);
+    }
+  }
+
+  async function webhook(req, res) {
+    if (!rampSecret) fail(503, 'Ramp webhook intake is not configured.');
+    const event = rampEvent(await readRaw(req), req.headers['x-ramp-signature'], rampSecret, settings.RAMP_BUSINESS_ID);
+    if (!event) return json(res, { ignored: true });
+    if (event.challenge) {
+      await storage.write(challengeKey, { challenge: event.challenge, receivedAt: new Date().toISOString() });
+      return json(res, { received: true });
+    }
+    const result = await expenses.submitRamp(event);
+    return json(res, { id: result.expense.id, duplicate: result.duplicate }, 202);
+  }
+
+  async function handle(req, res, path, search, user) {
     if (req.method === 'GET' && path === '/api/session') {
       return json(res, { user, workspace: { id: storage.id }, databaseResetEnabled: canReview(user) && databaseResetEnabled });
     }
@@ -449,28 +442,70 @@ const server = createServer(async (req, res) => {
       return json(res, result, creating ? 201 : 200);
     }
     fail(404, 'Not found.');
+  }
+
+  return { handle, webhook, legacyHealth: handleExpense };
+}
+
+const companies = new Map(await Promise.all([...companyConfigs].map(async ([id, config]) =>
+  [id, await createCompany(config)])));
+
+const server = createServer(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', contentSecurityPolicy);
+  try {
+    const { pathname: path, search } = new URL(req.url, 'http://localhost');
+    const rampRoute = /^\/webhooks\/ramp(?:\/([a-z0-9_-]+))?$/.exec(path);
+    if (req.method === 'POST' && rampRoute) {
+      const company = companies.get(rampRoute[1] ?? defaultCompany);
+      if (!company) fail(404, 'Unknown Ramp connection.');
+      return await company.webhook(req, res);
+    }
+    if (req.method === 'GET' && path === '/healthz') {
+      if (!configuredCompanies && await companies.get(defaultCompany).legacyHealth(req, res, path)) return;
+      return json(res, { ready: true });
+    }
+    if (req.method === 'GET' && path === '/favicon.ico') {
+      res.writeHead(204);
+      return res.end();
+    }
+    if (req.method === 'GET' && publicAssets.has(path)) return sendAsset(res, assets.get(path), path);
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const expected = publicOrigin || (process.env.SESSION_SECURE === 'true' ? 'https://' : 'http://') + req.headers.host;
+      if (req.headers['sec-fetch-site'] === 'cross-site' ||
+          (req.headers.origin && req.headers.origin !== expected)) fail(403, 'Use the Baskin app to send this request.');
+    }
+    if (req.method === 'POST' && path === '/api/session') {
+      const account = await auth.login(req, res, await readBody(req));
+      if (!account) fail(401, 'Invalid username or password.');
+      return json(res, { user: account });
+    }
+    if (req.method === 'DELETE' && path === '/api/session') {
+      auth.logout(req, res);
+      return json(res, { signedOut: true });
+    }
+    const user = auth.user(req);
+    if (!user) {
+      if (req.method === 'GET' && (assets.get(path)?.type === 'text/html' ||
+          path === '/reimbursements' || path === '/reimbursements/')) {
+        const next = path === '/reimbursements' ? '/reimbursements/' : path;
+        res.writeHead(303, { Location: '/login?next=' + encodeURIComponent(next) });
+        return res.end();
+      }
+      fail(401, 'Sign in to Baskin.');
+    }
+    return await companies.get(user.companyId).handle(req, res, path, search, user);
   } catch (error) {
     if (!error.status) console.error('API request failed', error.name);
     json(res, { message: error.status ? error.message : 'An unexpected error occurred.' }, error.status || 500);
   }
 });
 
-for (const entry of Object.values(catalog.policies)) {
-  if (!entry.archived && entry.status === 'queued') {
-    const restarted = await serialize(async () => {
-      const next = queueReview(entry);
-      await updateCatalog(next);
-      return next;
-    });
-    startReview(restarted);
-  }
-}
 
 server.listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1', () => {
-  console.log('Policy Studio listening at http://' + server.address().address + ':' + server.address().port + ' (' + storage.mode + ')');
-  if (storage.mode === 'archil') {
-    console.log('[archil] storage connected', { diskId: storage.diskId, region: process.env.ARCHIL_REGION });
-  } else {
-    console.log('[local] ARCHIL_DISK_ID is unset. Using local storage and deterministic reviewers.');
+  console.log('Policy Studio listening at http://' + server.address().address + ':' + server.address().port);
+  for (const [company, { storage }] of companyConfigs) {
+    console.log('[' + storage.mode + '] workspace connected', { company, diskId: storage.diskId });
   }
 });

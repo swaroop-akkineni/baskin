@@ -5,7 +5,9 @@ import { normalizeUsername, passwordRecord, readUsers, usersPath, uuid } from '.
 
 const [role, candidate, displayName, businessId, userId] = process.argv.slice(2);
 const username = normalizeUsername(candidate);
-if (!['submitter', 'reviewer'].includes(role) || !/^[a-z0-9][a-z0-9_.-]{2,63}$/.test(username) ||
+const companyId = process.env.BASKIN_COMPANY_ID;
+if ((companyId !== undefined && !/^[a-z0-9_-]+$/i.test(companyId)) ||
+    !['submitter', 'reviewer'].includes(role) || !/^[a-z0-9][a-z0-9_.-]{2,63}$/.test(username) ||
     !displayName?.trim() || displayName.length > 100 ||
     ((businessId || userId) && (role !== 'submitter' || !uuid(businessId) || !uuid(userId)))) {
   console.error('Usage: node user-add.js <submitter|reviewer> <username> <display-name> [ramp-business-id ramp-user-id]');
@@ -33,6 +35,7 @@ if (!['submitter', 'reviewer'].includes(role) || !/^[a-z0-9][a-z0-9_.-]{2,63}$/.
            item.ramp?.userId.toLowerCase() === userId.toLowerCase()))) throw new Error('Username or Ramp identity already exists.');
       accounts.push({
         id: randomUUID(), username, name: displayName.trim(), role, ...hashed,
+        ...(companyId && { companyId }),
         ...(businessId && { ramp: { businessId, userId } }),
       });
       const pending = path + '.' + randomUUID() + '.tmp';

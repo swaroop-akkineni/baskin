@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-export async function makeStorage() {
-  const diskId = process.env.ARCHIL_DISK_ID;
+export async function makeStorage({ local = false } = {}) {
+  const diskId = local ? undefined : process.env.ARCHIL_DISK_ID;
   if (diskId) {
     if (!process.env.ARCHIL_API_KEY || !process.env.ARCHIL_REGION) {
       throw new Error('Set ARCHIL_API_KEY and ARCHIL_REGION for Archil storage.');
