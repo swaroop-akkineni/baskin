@@ -206,9 +206,10 @@ and [agent/expense-tools.js](agent/expense-tools.js).
 ### Expense review evals
 
 Run `npm test` for deterministic replays of the two finance and HR travel
-cases, the two merchant research cases, and their ambiguity controls. The
-scripted model responses exercise the worker, tools, citations, and server-side
-decision checks.
+cases, the two merchant research cases, and their ambiguity controls. It also
+covers client dinners with a policy cap, a nearly exhausted budget, and a
+missing required receipt. The scripted model responses exercise the worker,
+tools, citations, and server-side decision checks.
 
 To score the actual model on the same synthetic cases, configure
 `MODEL_API_KEY` or `OPENAI_API_KEY` and run

@@ -167,7 +167,8 @@ for (const fixture of cases) {
         report = JSON.parse(await readFile(output, 'utf8'));
       }
       if (!live && fixture.web && fixture.decision !== 'escalate') assert.equal(modelCalls, 4);
-      const decision = assessExpense(report, fixture.expense, [fixture.policy], fixture.records);
+      const expense = { ...fixture.expense, receiptText: fixture.receiptText ?? '' };
+      const decision = assessExpense(report, expense, [fixture.policy], fixture.records);
       assert.equal(decision.decision, fixture.decision, JSON.stringify({
         reason: decision.reason, proposal: report.decision, modelReason: report.reason,
         policies: report.policies, citations: report.citations,
@@ -186,9 +187,10 @@ for (const fixture of cases) {
         assert.deepEqual(requests[0], { query: 'Business profile and products for merchant: Northstar House', count: 4 });
       }
       if (decision.decision === 'approve') {
-        const allocation = resolveBudget({}, { default: { currency: 'USD', limitMinor: 100000 } },
+        assert.equal(decision.eligibleMinor, fixture.eligibleMinor ?? fixture.expense.amountMinor);
+        const allocation = resolveBudget(fixture.priorApprovals ?? {}, { default: { currency: 'USD', limitMinor: 100000 } },
           'USD', decision.eligibleMinor, decision.budgetBucket);
-        assert.equal(allocation.approvedMinor, fixture.expense.amountMinor);
+        assert.equal(allocation.approvedMinor, fixture.approvedMinor ?? fixture.expense.amountMinor);
       }
     });
   });
