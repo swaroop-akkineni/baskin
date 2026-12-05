@@ -19,6 +19,9 @@ if ((companyId !== undefined && !/^[a-z0-9_-]+$/i.test(companyId)) ||
     process.env.ARCHIL_DISK_ID || process.env.PUBLIC_ORIGIN || process.env.SESSION_SECURE === 'true')) {
   console.error('Local demo mode is only for the reviewer and submitter accounts in the local preview.');
   process.exitCode = 1;
+} else if (process.env.BASKIN_USERS_BASE64 !== undefined) {
+  console.error('This server loads accounts from BASKIN_USERS_BASE64. Remove it before using a local users file.');
+  process.exitCode = 1;
 } else if (process.stdin.isTTY) {
   console.error('Pipe a password to stdin. See the README for a hidden-input command.');
   process.exitCode = 1;

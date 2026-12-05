@@ -30,19 +30,32 @@ export async function passwordRecord(password, { localDemo = false } = {}) {
 const roles = new Set(['reviewer', 'submitter']);
 const rampKey = (business, user) => uuid(business) && uuid(user) ? business.toLowerCase() + ':' + user.toLowerCase() : null;
 
-export async function readUsers(path = usersPath()) {
+export async function readUsers(path = usersPath(), { encoded } = {}) {
   let accounts;
-  try {
-    accounts = JSON.parse(await readFile(path, 'utf8'));
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
+  if (encoded !== undefined) {
+    const json = Buffer.from(encoded, 'base64');
+    if (!encoded || json.toString('base64') !== encoded) {
+      throw new Error('BASKIN_USERS_BASE64 must be base64-encoded account JSON.');
+    }
+    try {
+      accounts = JSON.parse(json.toString('utf8'));
+    } catch {
+      throw new Error('BASKIN_USERS_BASE64 must be base64-encoded account JSON.');
+    }
+  } else {
+    try {
+      accounts = JSON.parse(await readFile(path, 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
   }
-  if (!Array.isArray(accounts)) throw new Error('The users file must contain an array.');
+  if (!Array.isArray(accounts)) throw new Error('The account configuration must contain an array.');
   const ids = new Set();
   const names = new Set();
   const bindings = new Set();
   for (const account of accounts) {
+    if (!account || typeof account !== 'object') throw new Error('Invalid account configuration.');
     const binding = account.ramp && rampKey(account.ramp.businessId, account.ramp.userId);
     if (!uuid(account.id) || ids.has(account.id) || typeof account.username !== 'string' ||
         !handlePattern.test(account.username) || names.has(account.username) ||
@@ -50,7 +63,7 @@ export async function readUsers(path = usersPath()) {
         !roles.has(account.role) || typeof account.name !== 'string' || !account.name.trim() || account.name.length > 100 ||
         !/^[0-9a-f]{32}$/.test(account.salt) || !/^[0-9a-f]{64}$/.test(account.passwordHash) ||
         (account.ramp && (account.role !== 'submitter' || !binding || bindings.has(binding)))) {
-      throw new Error('Invalid or duplicate account in the users file.');
+      throw new Error('Invalid or duplicate account in the account configuration.');
     }
     ids.add(account.id);
     names.add(account.username);

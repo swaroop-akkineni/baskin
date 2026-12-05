@@ -44,6 +44,12 @@ defaults to `users.json` under `DATA_DIR` and can be changed with
 `BASKIN_USERS_FILE`. It stores salted password hashes and should stay outside
 version control. Restarting the server signs out current sessions.
 
+For a private shared demo env, set `BASKIN_USERS_BASE64` to a single-line base64
+encoding of the account JSON. The server validates it and uses those accounts in
+place of its local users file. It preserves the account IDs and passwords across
+host and Docker setups. Keep this value private because it contains the same
+salted password hashes as the account file.
+
 For the loopback-only Compose preview, pass `--local-demo` before the role to
 create `reviewer` and `submitter` accounts with shorter passwords. Use the same
 hidden input above. For example, pipe the password into

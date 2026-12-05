@@ -14,7 +14,7 @@ import { canReview, makeAuth, readUsers } from './users.js';
 const companyConfigs = await loadCompanies();
 const configuredCompanies = !!process.env.BASKIN_COMPANIES_FILE;
 const defaultCompany = companyConfigs.size === 1 ? companyConfigs.keys().next().value : undefined;
-const accounts = (await readUsers()).map((account) => ({ ...account, companyId: account.companyId ?? defaultCompany }));
+const accounts = (await readUsers(undefined, { encoded: process.env.BASKIN_USERS_BASE64 })).map((account) => ({ ...account, companyId: account.companyId ?? defaultCompany }));
 if (accounts.some((account) => !companyConfigs.has(account.companyId))) throw new Error('Each account requires a configured company');
 const auth = makeAuth(accounts);
 const extractReceipt = configuredReceiptExtractor();

@@ -48,10 +48,13 @@ test('one API isolates two companies’ sessions, Ramp events, and data', { time
   }
   const registry = join(folder, 'companies.json');
   await writeFile(registry, JSON.stringify(companies), { mode: 0o600 });
-  await writeFile(join(folder, 'users.json'), JSON.stringify(companies.map(({ id }) => ({
+  const accounts = companies.map(({ id }) => ({
     id: randomUUID(), username: id, companyId: id, name: id, role: 'reviewer', ...hashed,
-  }))), { mode: 0o600 });
-  const env = { PATH: process.env.PATH, PORT: '0', DATA_DIR: folder, BASKIN_COMPANIES_FILE: registry };
+  }));
+  const env = {
+    PATH: process.env.PATH, PORT: '0', DATA_DIR: folder, BASKIN_COMPANIES_FILE: registry,
+    BASKIN_USERS_BASE64: Buffer.from(JSON.stringify(accounts)).toString('base64'),
+  };
   if (live) {
     for (const name of ['ARCHIL_API_KEY', 'ARCHIL_REGION', 'MODEL_API_KEY', 'OPENAI_API_KEY', 'MODEL_BASE_URL', 'MODEL_ID']) {
       if (process.env[name]) env[name] = process.env[name];
