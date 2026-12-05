@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
-export async function withExpenseWorkspace({ storage, root, published, evidence, receiptImage }, run) {
-  const prefix = root + 'expense-workspaces/' + randomUUID();
+export async function withExpenseWorkspace({ storage, workspace, published, evidence, receiptImage }, run) {
+  const prefix = workspace.key('expense-workspaces/' + randomUUID());
   const records = [
     ...published.map((policy) => ({
       id: policy.id,

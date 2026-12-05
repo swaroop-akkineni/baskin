@@ -74,10 +74,10 @@ function currentJustification(entry) {
         text: entry.report?.reason || 'The available record has no review explanation.' });
 }
 
-export async function makeExpenses({ storage, org, serialize, getPolicies, getPolicyVersion, ramp, auth }) {
-  const root = 'orgs/' + org + '/';
-  const stateKey = root + 'expenses/state.json';
-  const receiptKey = (id) => root + 'expenses/receipts/' + id;
+export async function makeExpenses({ storage, workspace, serialize, getPolicies, getPolicyVersion, ramp, auth }) {
+  const stateKey = workspace.key('expenses/state.json');
+  const receiptKey = (id) => workspace.key('expenses/receipts/' + id);
+  const contextKey = workspace.key('company/context.json');
   const budgets = budgetConfig(process.env.EXPENSE_BUDGETS_JSON, storage.mode);
   const lookupContext = makeContextConnectors();
   let entries = await storage.read(stateKey) || {};
@@ -143,7 +143,7 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
         const { version, published } = await getPolicies();
         policyVersion = version;
         const [stored, context] = await Promise.all([
-          storage.read(root + 'company/context.json'), lookupContext(entry, expense),
+          storage.read(contextKey), lookupContext(entry, expense),
         ]);
         const company = [...normalizeCompany(stored), ...context.records];
         contextStatus = context.status;
@@ -156,7 +156,7 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
         const input = { reviewId: entry.reviewId, expense: expenseSummary, contextStatus,
           ...(receiptImage && { receiptContentType: entry.receipt.contentType }) };
         const raw = storage.mode === 'local' ? await run({ expense, published }) :
-          await withExpenseWorkspace({ storage, root, published, evidence, receiptImage }, (mounts) => run(input, mounts));
+          await withExpenseWorkspace({ storage, workspace, published, evidence, receiptImage }, (mounts) => run(input, mounts));
         const receiptExtract = receiptImage && typeof raw.receiptExtract === 'string' ? raw.receiptExtract.trim().slice(0, 4000) : '';
         if (receiptExtract) {
           evidence.push({ id: 'expense-receipt-image', system: 'expense', title: 'Text extracted from the receipt image', text: receiptExtract });
@@ -248,7 +248,7 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
       } catch {
         reject(400, 'Invalid company records. Use unique IDs, titles, and text.');
       }
-      await serialize(() => storage.write(root + 'company/context.json', company));
+      await serialize(() => storage.write(contextKey, company));
       return { count: company.length };
     },
     list: (user) => Object.values(entries).filter((entry) => canSee(entry, user))

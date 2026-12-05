@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { companyWorkspace } from '../company-workspace.js';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { ObjectId } from 'mongodb';
@@ -313,7 +314,7 @@ test('a saved reimbursement reaches the review agent once across handoff failure
   }));
   const storage = { mode: 'local', read: async (key) => state.get(key),
     write: t.mock.fn(async (key, value) => state.set(key, structuredClone(value))) };
-  const engine = () => makeExpenses({ storage, org: 'test', getPolicies, getPolicyVersion: () => 1,
+  const engine = () => makeExpenses({ storage, workspace: companyWorkspace('test'), getPolicies, getPolicyVersion: () => 1,
     serialize(task) {
       const result = writes.then(task);
       writes = result.catch(() => {});
@@ -378,7 +379,7 @@ test('an exhausted budget explains a decline even when policy would allow the ex
 test('an amountless receipt enters human review and reimbursement history reflects resolution', async (t) => {
   isolateLocalReview(t);
   const reviewer = await makeExpenses({ storage: { mode: 'local', read: async () => null, write: async () => {} },
-    org: 'test', serialize: (task) => task(), getPolicies: t.mock.fn(), getPolicyVersion: () => 1 });
+    workspace: companyWorkspace('test'), serialize: (task) => task(), getPolicies: t.mock.fn(), getPolicyVersion: () => 1 });
   const { get, submit } = await fixture(t, null, reviewer);
   const response = await submit();
   assert.equal(response.status, 201);

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { makeReviewer } from './review.js';
 import { makeStorage } from './storage.js';
+import { companyWorkspace } from './company-workspace.js';
 import { MongoClient } from 'mongodb';
 import { makeExpenseRoutes, readForm, readReceipt } from './expenses.js';
 import { makeReimbursementReviews } from './reimbursement-reviews.js';
@@ -11,6 +12,7 @@ import { makeExpenses } from './expense-reviews.js';
 import { makeRampClient, rampEvent } from './ramp.js';
 import { canReview, makeAuth, readUsers } from './users.js';
 
+const workspace = companyWorkspace(process.env.POLICY_ORG || 'demo');
 const storage = await makeStorage();
 const auth = makeAuth(await readUsers());
 const extractReceipt = configuredReceiptExtractor();
@@ -25,18 +27,15 @@ const mongo = new MongoClient(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27
 const expenseDb = mongo.db(process.env.MONGODB_DATABASE || 'reimbursement_mock');
 const legacyCollection = expenseDb.collection('expenses');
 const databaseResetEnabled = process.env.BASKIN_ENABLE_DATABASE_RESET === 'true';
-const org = process.env.POLICY_ORG || 'demo';
-if (!/^[a-z0-9_-]+$/i.test(org)) throw new Error('Invalid POLICY_ORG');
-const root = 'orgs/' + org + '/policies/';
-const catalogKey = root + 'catalog.json';
-const revisionKey = (id, revision) => root + id + '/revisions/' + revision + '.json';
-const reviewKey = (id, review) => root + id + '/reviews/' + review + '.json';
+const catalogKey = workspace.key('policies/catalog.json');
+const revisionKey = (id, revision) => workspace.key('policies/' + id + '/revisions/' + revision + '.json');
+const reviewKey = (id, review) => workspace.key('policies/' + id + '/reviews/' + review + '.json');
 let catalog = await storage.read(catalogKey) || { publishedVersion: 0, policies: {} };
 let writes = Promise.resolve();
 let reviewQueue = Promise.resolve();
 const activeJobs = new Set();
 const rampSecret = process.env.RAMP_WEBHOOK_SECRET;
-const challengeKey = 'orgs/' + org + '/integrations/ramp-verification.json';
+const challengeKey = workspace.key('integrations/ramp-verification.json');
 const publicOrigin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : null;
 
 function serialize(task) {
@@ -109,7 +108,7 @@ function publishedPolicies(snapshot, excludeId) {
 }
 
 const expenses = await makeExpenses({
-  storage, org, serialize, auth, ramp: makeRampClient(),
+  storage, workspace, serialize, auth, ramp: makeRampClient(),
   getPolicyVersion: () => catalog.publishedVersion,
   async getPolicies() {
     const snapshot = catalog;
@@ -318,7 +317,7 @@ const server = createServer(async (req, res) => {
       fail(401, 'Sign in to Baskin.');
     }
     if (req.method === 'GET' && path === '/api/session') {
-      return json(res, { user, databaseResetEnabled: canReview(user) && databaseResetEnabled });
+      return json(res, { user, workspace: { id: workspace.id }, databaseResetEnabled: canReview(user) && databaseResetEnabled });
     }
     if (path === '/settings' || path === '/settings.js' || path === '/api/settings/database') {
       requireReviewer(user);

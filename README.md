@@ -105,6 +105,14 @@ The app server uses Archil's S3-compatible object API for the catalog, revisions
 
 The legacy MongoDB reimbursement API remains available for older records. New app submissions and Ramp intake use the Archil-backed review workflow described below.
 
+## Company workspaces
+
+Each server process is pinned to one company with `POLICY_ORG`. For a separate
+company deployment, configure that company’s `POLICY_ORG`, `BASKIN_USERS_FILE`,
+connector credentials, and legacy MongoDB database. An expense sandbox mounts
+only a read-only snapshot of its company’s published policies and the evidence
+selected for that review.
+
 ## Customize the review agent
 
 The Archil worker runs an AI SDK `ToolLoopAgent`. The provider endpoint must
@@ -208,7 +216,9 @@ and [agent/expense-tools.js](agent/expense-tools.js).
 Run `npm test` for deterministic replays of the two finance and HR travel
 cases, the two merchant research cases, and their ambiguity controls. It also
 covers client dinners with a policy cap, a nearly exhausted budget, and a
-missing required receipt. The scripted model responses exercise the worker,
+missing required receipt. Twenty company scenarios also cover lodging, commuting,
+training, software, equipment, team meals, conferences, professional dues, duplicate
+invoices, and mobile data. The scripted model responses exercise the worker,
 tools, citations, and server-side decision checks.
 
 To score the actual model on the same synthetic cases, configure
@@ -225,7 +235,8 @@ actual Archil sandbox for every case. Use Node.js 24 and set `ARCHIL_API_KEY`,
 EXPENSE_EVAL_ARCHIL=1 node --env-file-if-exists=.env --test evals/expense.test.js
 ```
 
-The eval mounts a read-only copy of the synthetic policy and evidence records.
+The Archil isolation eval stages two company workspaces
+on the same disk and checks what each sandbox can read.
 With no `ARCHIL_DISK_ID`, it creates and removes a disposable disk. With a
 configured disk ID, it removes only the eval's own staged objects. Live eval
 logs show sandbox creation, readiness, and cleanup for each case.

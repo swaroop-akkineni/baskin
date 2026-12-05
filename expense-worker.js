@@ -63,7 +63,8 @@ async function main() {
   }
   const investigator = new ToolLoopAgent({
     model, tools,
-    instructions: instructions + '\nInvestigate first. When you have enough evidence, summarize your findings briefly for the decision step.',
+    prepareStep: ({ stepNumber }) => stepNumber === 0 && catalog.length ? { toolChoice: 'required' } : undefined,
+    instructions: instructions + '\nOpen the applicable policy and the evidence records before summarizing. A preliminary classification is not an investigation. When you have enough evidence, summarize your findings briefly for the decision step.',
     stopWhen: stepCountIs(maxSteps - 2),
     maxOutputTokens: config.maxOutputTokens,
     maxRetries: 1,
@@ -73,6 +74,13 @@ async function main() {
     prompt: JSON.stringify({ ...expenseContext, catalog: firstPage() }),
     abortSignal,
   });
+  // Recover when the model stops at the index and the entire scoped packet is small.
+  // Larger workspaces still require the agent to find and open relevant records.
+  if (!disclosedRules.size && catalog.length <= 4) {
+    const records = catalog.filter(({ id, system }) => system === 'policy' || !disclosedSources.has(id));
+    await Promise.all(records.map(({ handle }) =>
+      tools.read_context_record.execute({ handle, textOffset: 0, ruleOffset: 0 })));
+  }
   const evidenceSystems = new Map(catalog.filter(({ system }) => system !== 'policy')
     .map(({ id, system }) => [id, system]));
   const evidenceReferences = new Map([...disclosedSources].flatMap(([sourceId, excerpts]) => {

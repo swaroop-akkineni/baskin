@@ -36,33 +36,36 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   await new Promise((ok, reject) => ramp.once('error', reject).listen(0, '127.0.0.1', ok));
   t.after(() => ramp.close());
   const rampSecret = 'fixture-ramp-secret';
-  const app = spawn(process.execPath, ['server.js'], {
-    env: {
-      PATH: process.env.PATH, PORT: '0', DATA_DIR: data, RAMP_WEBHOOK_SECRET: rampSecret,
-      RAMP_ACCESS_TOKEN: 'fixture-token', RAMP_API_BASE_URL: 'http://127.0.0.1:' + ramp.address().port,
-      SESSION_SECURE: 'true',
-    },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  t.after(async () => {
-    if (app.exitCode !== null) return;
-    const exit = once(app, 'exit');
-    app.kill();
-    await exit;
-  });
-  const base = await new Promise((resolve, reject) => {
-    let stdout = '';
-    app.once('exit', (code) => reject(new Error('App process exited with ' + code)));
-    app.stdout.on('data', (chunk) => {
-      stdout += chunk;
-      const origin = stdout.match(/listening at (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
-      if (origin) resolve(origin);
+  async function startServer(workspaceId) {
+    const app = spawn(process.execPath, ['server.js'], {
+      env: {
+        PATH: process.env.PATH, PORT: '0', DATA_DIR: data, RAMP_WEBHOOK_SECRET: rampSecret,
+        RAMP_ACCESS_TOKEN: 'fixture-token', RAMP_API_BASE_URL: 'http://127.0.0.1:' + ramp.address().port,
+        SESSION_SECURE: 'true', POLICY_ORG: workspaceId,
+      },
+      stdio: ['ignore', 'pipe', 'inherit'],
     });
-  });
+    t.after(async () => {
+      if (app.exitCode !== null) return;
+      const exit = once(app, 'exit');
+      app.kill();
+      await exit;
+    });
+    return new Promise((resolve, reject) => {
+      let stdout = '';
+      app.once('exit', (code) => reject(new Error('App process exited with ' + code)));
+      app.stdout.on('data', (chunk) => {
+        stdout += chunk;
+        const origin = stdout.match(/listening at (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+        if (origin) resolve(origin);
+      });
+    });
+  }
+  const base = await startServer('demo');
 
-  async function request(path, { cookie, status = 200, body, method = 'GET', headers = {} } = {}) {
+  async function request(path, { cookie, status = 200, body, method = 'GET', headers = {}, origin = base } = {}) {
     const multipart = body instanceof FormData;
-    const response = await fetch(base + path, {
+    const response = await fetch(origin + path, {
       method, redirect: 'manual',
       headers: { ...(cookie && { Cookie: cookie }), ...(body !== undefined && !multipart && { 'Content-Type': 'application/json' }), ...headers },
       ...(body !== undefined && { body: multipart ? body : JSON.stringify(body) }),
@@ -70,8 +73,8 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
     assert.equal(response.status, status, await response.clone().text());
     return response;
   }
-  async function signIn(username) {
-    const response = await request('/api/session', { method: 'POST', body: { username, password } });
+  async function signIn(username, origin = base) {
+    const response = await request('/api/session', { method: 'POST', body: { username, password }, origin });
     const cookie = response.headers.get('set-cookie');
     assert.match(cookie, /HttpOnly; SameSite=Strict; Max-Age=28800; Secure/);
     const { user } = await response.json();
@@ -194,6 +197,17 @@ test('reviewer and submitter roles scope policies, expenses and evidence', { tim
   const { expenses: visible } = await (await request(inbox, { cookie: reviewer })).json();
   assert.deepEqual(new Set(visible.map(({ status }) => status)), new Set(['declined', 'approved', 'needs_review']));
   assert.equal(visible.find(({ id }) => id === pending.id).expense.employeeReference, rampUserId);
+
+  const secondWorkspace = await startServer('other-company');
+  const otherReviewer = await signIn('reviewer', secondWorkspace);
+  const otherSession = await (await request('/api/session', { origin: secondWorkspace, cookie: otherReviewer })).json();
+  assert.equal(otherSession.workspace.id, 'other-company');
+  const isolated = { origin: secondWorkspace, cookie: otherReviewer };
+  assert.deepEqual((await (await request('/api/policies', isolated)).json()).policies, []);
+  assert.deepEqual((await (await request(inbox, isolated)).json()).expenses, []);
+  await request('/api/policies/' + policy.id, { ...isolated, status: 404 });
+  await request(receiptPath, { ...isolated, status: 404 });
+  await request(inbox, { origin: secondWorkspace, cookie: reviewer, status: 401 });
 
   const logout = await request('/api/session', { cookie: alice, method: 'DELETE' });
   assert.match(logout.headers.get('set-cookie'), /Max-Age=0/);

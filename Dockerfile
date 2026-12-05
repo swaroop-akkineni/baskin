@@ -3,7 +3,7 @@ FROM node:24-bookworm-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js review.js storage.js validator.js expenses.js receipt-extraction.js reimbursement-reviews.js expense-reviews.js expense-context.js expense-decision.js expense-worker.js expense-workspace.js ramp.js sandbox.js users.js user-add.js ./
+COPY company-workspace.js server.js review.js storage.js validator.js expenses.js receipt-extraction.js reimbursement-reviews.js expense-reviews.js expense-context.js expense-decision.js expense-worker.js expense-workspace.js ramp.js sandbox.js users.js user-add.js ./
 COPY agent/ agent/
 COPY public/ public/
 COPY reimbusement-mock-server/frontend/ reimbusement-mock-server/frontend/

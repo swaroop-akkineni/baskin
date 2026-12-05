@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { companyWorkspace } from '../company-workspace.js';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -13,6 +14,7 @@ import { withExpenseWorkspace } from '../expense-workspace.js';
 import { makeSandboxWorker } from '../sandbox.js';
 import { makeStorage } from '../storage.js';
 import { cases } from './expense-cases.js';
+import { companyExpenseCases } from './company-expenses.js';
 
 const archil = process.env.EXPENSE_EVAL_ARCHIL === '1';
 const live = archil || process.env.EXPENSE_EVAL_LIVE === '1';
@@ -20,7 +22,7 @@ const apiKey = process.env.MODEL_API_KEY || process.env.OPENAI_API_KEY;
 const modelId = process.env.MODEL_ID || 'gpt-4.1-mini';
 const worker = fileURLToPath(new URL('../expense-worker.js', import.meta.url));
 const instructions = fileURLToPath(new URL('../agent/expense-instructions.md', import.meta.url));
-const archilRoot = 'orgs/eval-' + randomUUID() + '/';
+const runId = randomUUID();
 let archilStorage;
 let temporaryDisk;
 if (archil) {
@@ -53,8 +55,11 @@ function completion(request, fixture, step) {
     assert.ok(request.tools.some(({ function: fn }) => fn.name === 'context_catalog'));
     assert.ok(request.messages.some(({ content }) => typeof content === 'string' && content.includes('"catalog"')));
     assert.equal(request.response_format, undefined);
-    toolCalls = [fixture.policy, ...fixture.records].map((_, index) =>
-      tool('record-' + index, 'read_context_record', { handle: String(index), textOffset: 0, ruleOffset: 0 }));
+    assert.equal(request.tool_choice, 'required');
+    toolCalls = fixture.replayCatalogOnly
+      ? [tool('catalog', 'context_catalog', { system: null, query: '', offset: 0 })]
+      : [fixture.policy, ...fixture.records].map((_, index) =>
+        tool('record-' + index, 'read_context_record', { handle: String(index), textOffset: 0, ruleOffset: 0 }));
     if (fixture.web) toolCalls.push(tool('web', 'research_merchant', {}));
   } else if (step >= 2) {
     assert.equal(request.tools, undefined);
@@ -94,7 +99,7 @@ function completion(request, fixture, step) {
   };
 }
 
-for (const fixture of cases) {
+for (const fixture of [...cases, ...companyExpenseCases]) {
   test((archil ? 'Archil eval ' : live ? 'Model eval ' : 'Deterministic replay ') + fixture.name,
     { timeout: archil ? 200_000 : 110_000 }, async (t) => {
     if (live) assert.ok(apiKey, 'Set MODEL_API_KEY or OPENAI_API_KEY for live model evals.');
@@ -135,10 +140,12 @@ for (const fixture of cases) {
         await Promise.all(paths.map((path) => rm(join(dir, path), { force: true })));
       },
     };
+    const workspace = companyWorkspace('eval-' + (fixture.company ?? 'demo') + '-' + runId);
     await withExpenseWorkspace({
-      storage, root: archil ? archilRoot : 'orgs/fixture/', published: [fixture.policy], evidence: fixture.records,
+      storage, workspace, published: [fixture.policy], evidence: fixture.records,
     }, async ([mount]) => {
       assert.equal(mount.readOnly, true);
+      assert.ok(mount.subdirectory.startsWith(workspace.key('expense-workspaces') + '/'));
       const input = join(dir, 'input.json');
       const output = join(dir, 'output.json');
       const payload = { expense: fixture.expense, reviewId: randomUUID() };
@@ -195,3 +202,42 @@ for (const fixture of cases) {
     });
   });
 }
+
+test('Archil eval company workspace isolation on a shared disk', { skip: !archil, timeout: 90_000 }, async () => {
+  const { createSandbox } = await import('disk');
+  const first = companyExpenseCases[0];
+  const second = companyExpenseCases.find(({ company }) => company !== first.company);
+  const stage = (fixture, run) => withExpenseWorkspace({
+    storage: archilStorage, workspace: companyWorkspace('eval-' + fixture.company + '-' + runId),
+    published: [fixture.policy], evidence: fixture.records,
+  }, run);
+
+  await stage(first, (firstMounts) => stage(second, async (secondMounts) => {
+    for (const [fixture, mounts] of [[first, firstMounts], [second, secondMounts]]) {
+      const sandbox = await createSandbox({
+        name: 'baskin-eval-isolation-' + randomUUID(), baseImage: 'node:22-bookworm-slim',
+        memSizeMiB: 1024, maxTtlSeconds: 180, onTimeout: 'delete', mounts,
+      });
+      try {
+        const probe = await sandbox.exec(`node -e '
+          const fs = require("node:fs");
+          const files = fs.readdirSync("/context", { recursive: true }).sort();
+          const read = (path) => JSON.parse(fs.readFileSync("/context/" + path));
+          console.log(JSON.stringify({
+            files, catalog: read("catalog.json"), policy: read("records/0.json"),
+            evidence: read("records/1.json")
+          }));
+        '`, { timeoutSeconds: 20 });
+        assert.equal(probe.exitCode, 0);
+        const { files, catalog, policy, evidence } = JSON.parse(probe.stdout);
+        assert.deepEqual(files, ['catalog.json', 'records', 'records/0.json', 'records/1.json']);
+        assert.deepEqual(catalog.map(({ id }) => id), [fixture.policy.id, fixture.records[0].id]);
+        assert.equal(policy.text, fixture.policy.text);
+        assert.deepEqual(evidence, fixture.records[0]);
+      } finally {
+        await sandbox.stop();
+        await sandbox.delete();
+      }
+    }
+  }));
+});
