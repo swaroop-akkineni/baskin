@@ -1,3 +1,5 @@
+import { activeSession } from './session.js';
+
 const button = document.getElementById('wipe-db');
 const status = document.getElementById('wipe-status');
 
@@ -23,3 +25,13 @@ button.addEventListener('click', async () => {
     button.disabled = false;
   }
 });
+
+const session = await activeSession;
+if (!session) {
+  status.textContent = 'Could not check whether database reset is enabled.';
+} else if (session.databaseResetEnabled) {
+  button.disabled = false;
+  status.textContent = '';
+} else {
+  status.textContent = 'Database reset is disabled for this Baskin instance.';
+}

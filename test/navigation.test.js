@@ -10,11 +10,11 @@ import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-async function startApp(t, env = {}) {
+async function startApp(t, env = {}, role = 'reviewer') {
   const cwd = await mkdtemp(join(tmpdir(), 'baskin-navigation-'));
   const password = 'Synthetic-test-password!';
   await writeFile(join(cwd, 'users.json'), JSON.stringify([{
-    id: randomUUID(), username: 'reviewer', role: 'reviewer', name: 'Reviewer',
+    id: randomUUID(), username: role, role, name: 'Synthetic user',
     ...await passwordRecord(password),
   }]));
   const server = spawn(process.execPath, [fileURLToPath(new URL('../server.js', import.meta.url))], {
@@ -33,14 +33,14 @@ async function startApp(t, env = {}) {
   assert.ok(base, 'Expected the server to start on a local port');
   const session = await fetch(base + '/api/session', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'reviewer', password }),
+    body: JSON.stringify({ username: role, password }),
   });
   assert.equal(session.status, 200);
   const Cookie = session.headers.get('set-cookie').split(';')[0];
   return { base, headers: { Cookie } };
 }
 
-test('the ice cream assets are public while Settings requires an enabled reviewer session', async (t) => {
+test('the ice cream assets are public while Settings requires a reviewer session', async (t) => {
   const { base, headers } = await startApp(t, { BASKIN_ENABLE_DATABASE_RESET: 'true' });
   for (const path of ['/brand.svg', '/sundae.svg']) {
     const asset = await fetch(base + path);
@@ -56,6 +56,22 @@ test('the ice cream assets are public while Settings requires an enabled reviewe
   assert.equal((await state.json()).databaseResetEnabled, true);
 });
 
+test('reviewers can open Settings with reset disabled while submitters are denied', async (t) => {
+  const reviewer = await startApp(t);
+  const page = await fetch(reviewer.base + '/settings', { headers: reviewer.headers });
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /id="wipe-db"[^>]* disabled/);
+  assert.equal((await fetch(reviewer.base + '/settings.js', { headers: reviewer.headers })).status, 200);
+  const state = await fetch(reviewer.base + '/api/session', { headers: reviewer.headers });
+  assert.equal((await state.json()).databaseResetEnabled, false);
+  const disabledReset = await fetch(reviewer.base + '/api/settings/database', { headers: reviewer.headers });
+  assert.equal(disabledReset.status, 404);
+
+  const submitter = await startApp(t, { BASKIN_ENABLE_DATABASE_RESET: 'true' }, 'submitter');
+  assert.equal((await fetch(submitter.base + '/settings', { headers: submitter.headers })).status, 403);
+  assert.equal((await fetch(submitter.base + '/api/settings/database', { headers: submitter.headers })).status, 403);
+});
+
 test('a wipe requires opt-in, authentication, a same-origin request, and a non-system database', async (t) => {
   const { base, headers } = await startApp(t, { BASKIN_ENABLE_DATABASE_RESET: 'true', MONGODB_DATABASE: 'admin' });
   const url = base + '/api/settings/database';
@@ -69,6 +85,4 @@ test('a wipe requires opt-in, authentication, a same-origin request, and a non-s
   const reserved = await request(confirm, { Origin: base });
   assert.equal(reserved.status, 403);
   assert.match((await reserved.json()).message, /system database/);
-  const disabled = await startApp(t);
-  assert.equal((await fetch(disabled.base + '/settings', { headers: disabled.headers })).status, 404);
 });

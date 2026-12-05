@@ -4,15 +4,14 @@ async function mountSession() {
     location.replace('/login');
     return null;
   }
-  const { user, databaseResetEnabled } = await response.json();
-  const settingsLink = document.getElementById('settings-link');
-  if (settingsLink) settingsLink.hidden = !databaseResetEnabled;
+  const session = await response.json();
+  const { user } = session;
   const role = user.role === 'reviewer' ? 'Reviewer' : 'Submitter';
   for (const item of document.querySelectorAll('[data-reviewer]')) {
     item.hidden = user.role !== 'reviewer';
   }
   const account = document.getElementById('account');
-  if (!account) return user;
+  if (!account) return session;
   const name = document.createElement('span');
   name.className = 'account-name';
   name.textContent = user.name + ' · ' + role;
@@ -32,7 +31,8 @@ async function mountSession() {
     }
   });
   account.replaceChildren(name, signout);
-  return user;
+  return session;
 }
 
-export const activeUser = mountSession().catch(() => null);
+export const activeSession = mountSession().catch(() => null);
+export const activeUser = activeSession.then(session => session?.user ?? null);
