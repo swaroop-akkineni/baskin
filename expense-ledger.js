@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 export const reviewHash = (parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
 
-export async function openExpenseLedger(storage, root) {
+export async function openExpenseLedger(storage, root, stored) {
   const stateKey = root + 'expenses/state.json';
   // Commit the status and allocation together, after all referenced details exist.
   const detailFields = ['expense', 'report', 'resolution'];
@@ -38,7 +38,7 @@ export async function openExpenseLedger(storage, root) {
     return entry;
   }
 
-  const stored = await storage.read(stateKey) || {};
+  stored ??= await storage.read(stateKey) || {};
   if (Object.hasOwn(stored, 'version') && stored.version !== 2) throw new Error('Unsupported expense ledger version.');
   const legacy = stored.version !== 2;
   let ledger = legacy ? {} : stored.entries;

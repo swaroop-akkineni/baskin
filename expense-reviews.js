@@ -3,6 +3,7 @@ import { assessExpense, budgetConfig, bucketId, resolveBudget, supportedCurrency
 import { makeSandboxWorker } from './sandbox.js';
 import { expenseWorkspaceFiles } from './expense-workspace.js';
 import { makeContextConnectors, normalizeCompany } from './expense-context.js';
+import { openExpenseLedger } from './expense-ledger.js';
 import { canReview } from './users.js';
 import { makeReviewMemory, reviewMemoryTopics } from './review-memory.js';
 import { assignLegacyExpenseOwners } from './legacy-expense-owners.js';
@@ -83,7 +84,8 @@ export async function makeExpenses({ storage, serialize, getPolicies, getPolicyV
   const contextKey = 'company/context.json';
   const budgets = budgetConfig(env.EXPENSE_BUDGETS_JSON, storage.mode);
   const lookupContext = makeContextConnectors(env);
-  let entries = await storage.read(stateKey) || {};
+  const stored = await storage.read(stateKey) || {};
+  let entries = Object.hasOwn(stored, 'version') ? (await openExpenseLedger(storage, '', stored)).entries : stored;
   if (env.BASKIN_LEGACY_EXPENSE_OWNERS_FILE) {
     const migrated = await assignLegacyExpenseOwners(entries, auth, env.BASKIN_LEGACY_EXPENSE_OWNERS_FILE);
     if (migrated !== entries) await storage.write(stateKey, migrated);
