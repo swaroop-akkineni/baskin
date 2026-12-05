@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Baskin · Policies</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top"><a class="brand" href="/"><span class="mark" aria-hidden="true">B</span>Baskin</a><span id="mode" class="mode"></span></header>
+  <main>
+    <div class="page-heading"><h1>Expense policies</h1><button id="new-policy" class="primary" type="button"><span aria-hidden="true">＋</span> New policy</button></div>
+    <p id="notice" role="status" hidden></p>
+    <div class="workspace">
+      <aside class="panel library" aria-labelledby="library-heading">
+        <h2 id="library-heading">Policy library</h2>
+        <div id="policy-list"></div>
+        <details id="archive-list" hidden><summary>Archived policies</summary><div id="archived"></div></details>
+      </aside>
+      <div class="content">
+        <section class="panel editor" aria-labelledby="editor-heading">
+          <div class="section-heading"><h2 id="editor-heading">New policy</h2><span id="status" class="pill" hidden></span></div>
+          <form id="editor">
+            <label for="title">Policy name</label>
+            <input id="title" name="title" maxlength="120" placeholder="Client dinners" required>
+            <label for="policy-text">Policy text</label>
+            <textarea id="policy-text" name="text" maxlength="10000" rows="7" placeholder="Client dinners are reimbursable up to $100, excluding alcohol." required></textarea>
+            <div class="editor-actions">
+              <button id="save" class="primary" type="submit">Save &amp; validate</button>
+              <button id="archive" class="quiet" type="button" hidden>Archive policy</button>
+            </div>
+          </form>
+          <details id="clarifications" hidden><summary>Draft clarifications</summary><p id="clarification-text" class="pre"></p></details>
+          <details id="published" hidden><summary>Published revision</summary><p id="published-text" class="pre"></p></details>
+          <details id="history" hidden><summary>Revision history</summary><div id="history-content"></div></details>
+        </section>
+        <section class="panel review" aria-labelledby="review-heading">
+          <div class="section-heading"><h2 id="review-heading">Validation</h2><span id="review-status" class="pill" hidden></span></div>
+          <div id="review-content"><p class="muted">Save a draft to check it against published policies.</p></div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <template id="policy-row"><button class="policy-row" type="button"><span class="policy-title"></span><span class="pill"></span></button></template>
+</body>
+</html>

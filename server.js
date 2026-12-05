@@ -1,0 +1,264 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { makeReviewer } from './review.js';
+import { makeStorage } from './storage.js';
+
+const storage = await makeStorage();
+const reviewPolicy = makeReviewer(storage.mode);
+const org = process.env.POLICY_ORG || 'demo';
+if (!/^[a-z0-9_-]+$/i.test(org)) throw new Error('Invalid POLICY_ORG');
+const root = 'orgs/' + org + '/policies/';
+const catalogKey = root + 'catalog.json';
+const revisionKey = (id, revision) => root + id + '/revisions/' + revision + '.json';
+const reviewKey = (id, review) => root + id + '/reviews/' + review + '.json';
+let catalog = await storage.read(catalogKey) || { publishedVersion: 0, policies: {} };
+let writes = Promise.resolve();
+let reviewQueue = Promise.resolve();
+const activeJobs = new Set();
+
+function serialize(task) {
+  const result = writes.then(task);
+  writes = result.catch(() => {});
+  return result;
+}
+
+async function updateCatalog(entry, publishedChange = false) {
+  const next = {
+    publishedVersion: catalog.publishedVersion + Number(publishedChange),
+    policies: { ...catalog.policies, [entry.id]: entry },
+  };
+  await storage.write(catalogKey, next);
+  catalog = next;
+}
+
+function queueReview(entry) {
+  return {
+    ...entry,
+    reviewId: randomUUID(),
+    reviewVersion: catalog.publishedVersion,
+    status: 'queued',
+  };
+}
+
+function startReview(entry, snapshot = catalog) {
+  if (activeJobs.has(entry.reviewId)) return;
+  activeJobs.add(entry.reviewId);
+  reviewQueue = reviewQueue.then(async () => {
+    const current = catalog.policies[entry.id];
+    if (current?.reviewId === entry.reviewId && !current.archived) await runReview(entry, snapshot);
+  }).catch((error) => {
+    console.error('Could not save review', entry.reviewId, error.name);
+  }).finally(() => activeJobs.delete(entry.reviewId));
+}
+
+async function runReview(entry, snapshot) {
+  let review;
+  try {
+    const draft = await storage.read(revisionKey(entry.id, entry.draftId));
+    const published = await Promise.all(Object.values(snapshot.policies)
+      .filter((item) => item.id !== entry.id && !item.archived && item.publishedId)
+      .map(async (item) => {
+        const revision = await storage.read(revisionKey(item.id, item.publishedId));
+        const publishedReview = await storage.read(reviewKey(item.id, item.publishedReviewId));
+        if (!revision || !publishedReview?.rules) throw new Error('Missing published policy data');
+        return { ...revision, rules: publishedReview.rules };
+      }));
+    if (!draft) throw new Error('Missing draft');
+    review = await reviewPolicy({ reviewId: entry.reviewId, draft, published });
+  } catch (error) {
+    console.error('Validation failed', entry.reviewId, error.name);
+    review = { error: 'Validation failed. Retry this draft.' };
+  }
+  await serialize(async () => {
+    const current = catalog.policies[entry.id];
+    if (current?.reviewId !== entry.reviewId || current.archived) return;
+    const status = review.error ? 'failed' : review.findings.length ? 'questions' : 'ready';
+    await storage.write(reviewKey(entry.id, entry.reviewId), {
+      ...review, id: entry.reviewId, revisionId: entry.draftId,
+      publishedVersion: entry.reviewVersion,
+    });
+    await updateCatalog({ ...current, status });
+  });
+}
+
+function fail(status, message) {
+  throw Object.assign(new Error(message), { status });
+}
+
+async function readBody(req) {
+  if (!req.headers['content-type']?.startsWith('application/json')) {
+    fail(415, 'Expected JSON.');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 64_000) fail(413, 'Request is too large.');
+    chunks.push(chunk);
+  }
+  let data;
+  try {
+    data = JSON.parse(Buffer.concat(chunks));
+  } catch {
+    fail(400, 'Invalid JSON.');
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) fail(400, 'Expected a JSON object.');
+  return data;
+}
+
+function field(value, label, max) {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) {
+    fail(400, label + ' must be between 1 and ' + max + ' characters.');
+  }
+  return value;
+}
+
+async function details(entry, snapshot = catalog) {
+  const [draft, published, review] = await Promise.all([
+    storage.read(revisionKey(entry.id, entry.draftId)),
+    entry.publishedId ? storage.read(revisionKey(entry.id, entry.publishedId)) : null,
+    entry.reviewId && entry.status !== 'queued' ? storage.read(reviewKey(entry.id, entry.reviewId)) : null,
+  ]);
+  const stale = !!review && review.publishedVersion !== snapshot.publishedVersion && entry.draftId !== entry.publishedId;
+  return { ...entry, draft, published, review, stale };
+}
+
+async function mutate(entry, method, action, data) {
+  if (entry?.archived) fail(409, 'This policy is archived.');
+  if (entry && data.revisionId !== entry.draftId) fail(409, 'This draft changed. Reload the policy.');
+  if (method === 'DELETE') {
+    await updateCatalog({ ...entry, archived: true }, !!entry.publishedId);
+    return { id: entry.id };
+  }
+  if (action === 'publish') {
+    if (entry.draftId === entry.publishedId) fail(409, 'This revision is already published.');
+    if (entry.status !== 'ready') fail(409, 'Resolve the validation findings before publishing.');
+    if (entry.reviewVersion !== catalog.publishedVersion) {
+      fail(409, 'Published policies changed. Revalidate this draft.');
+    }
+    const review = await storage.read(reviewKey(entry.id, entry.reviewId));
+    if (!review || review.revisionId !== entry.draftId || review.publishedVersion !== catalog.publishedVersion ||
+        review.error || review.findings.length) fail(409, 'A clear review is required.');
+    const published = {
+      ...entry, publishedId: entry.draftId, publishedReviewId: entry.reviewId,
+      publishedAt: new Date().toISOString(),
+    };
+    await updateCatalog(published, true);
+    return details(published);
+  }
+  if (action === 'revalidate') {
+    if (entry.draftId === entry.publishedId) fail(409, 'Save a new draft first.');
+    if (entry.status === 'queued' && activeJobs.has(entry.reviewId) &&
+        entry.reviewVersion === catalog.publishedVersion) return details(entry);
+    const next = queueReview(entry);
+    await updateCatalog(next);
+    startReview(next);
+    return details(next);
+  }
+
+  const previous = entry ? await storage.read(revisionKey(entry.id, entry.draftId)) : null;
+  const title = field(data.title, 'Title', 120).trim();
+  const text = field(data.text, 'Policy text', 10_000);
+  let answers = previous?.text === text ? previous.answers : [];
+  if (action === 'answer') {
+    const review = await storage.read(reviewKey(entry.id, entry.reviewId));
+    if (entry.status !== 'questions' || data.reviewId !== entry.reviewId ||
+        !Array.isArray(data.answers) || data.answers.length !== review?.findings.length) {
+      fail(409, 'Reload and answer the questions from the current review.');
+    }
+    if (previous.title !== title || previous.text !== text) fail(409, 'Save policy edits before answering.');
+    answers = [...previous.answers, ...review.findings.map(({ question }, index) => ({
+      question, answer: field(data.answers[index], 'Answer', 1500),
+    }))];
+    if (answers.length > 30) fail(400, 'Fold earlier answers into the policy text before continuing.');
+  }
+  const policyId = entry?.id || randomUUID();
+  const revision = {
+    id: randomUUID(), parentId: previous?.id || null, title, text, answers,
+    createdAt: new Date().toISOString(),
+  };
+  const revisionIds = [revision.id, ...(entry?.revisionIds ?? (entry ? [entry.draftId] : []))];
+  const next = queueReview({ ...entry, id: policyId, title, draftId: revision.id, revisionIds, updatedAt: revision.createdAt });
+  await storage.write(revisionKey(policyId, revision.id), revision);
+  await updateCatalog(next);
+  startReview(next);
+  return details(next);
+}
+
+function json(res, data, status = 200) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(data));
+}
+
+const assets = new Map(await Promise.all([
+  ['/', 'index.html', 'text/html'], ['/app.js', 'app.js', 'text/javascript'],
+  ['/style.css', 'style.css', 'text/css'],
+].map(async ([route, file, type]) => [route, { type, body: await readFile(new URL('./public/' + file, import.meta.url)) }])));
+
+const server = createServer(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'");
+  try {
+    const path = new URL(req.url, 'http://localhost').pathname;
+    if (req.method === 'GET' && path === '/favicon.ico') {
+      res.writeHead(204);
+      return res.end();
+    }
+    const asset = assets.get(path);
+    if (req.method === 'GET' && asset) {
+      res.writeHead(200, { 'Content-Type': asset.type + '; charset=utf-8' });
+      return res.end(asset.body);
+    }
+    const base = '/api/policies';
+    if (req.method === 'GET' && path === base) {
+      return json(res, { mode: storage.mode, policies: Object.values(catalog.policies) });
+    }
+    const history = path.match(/^\/api\/policies\/([0-9a-f-]{36})\/revisions\/([0-9a-f-]{36})$/);
+    if (req.method === 'GET' && history) {
+      const [, policyId, revisionId] = history;
+      const entry = catalog.policies[policyId];
+      if (!entry || !(entry.revisionIds ?? [entry.draftId]).includes(revisionId)) fail(404, 'Revision not found.');
+      const revision = await storage.read(revisionKey(policyId, revisionId));
+      if (!revision) fail(404, 'Revision not found.');
+      return json(res, revision);
+    }
+    const match = path.match(/^\/api\/policies\/([0-9a-f-]{36})(?:\/(publish|revalidate|answer))?$/);
+    if (req.method === 'GET' && match && !match[2]) {
+      const snapshot = catalog;
+      const entry = snapshot.policies[match[1]];
+      if (!entry) fail(404, 'Policy not found.');
+      return json(res, await details(entry, snapshot));
+    }
+    const creating = path === base && req.method === 'POST';
+    if (creating || (match && (match[2] ? req.method === 'POST' : ['PATCH', 'DELETE'].includes(req.method)))) {
+      const data = await readBody(req);
+      const result = await serialize(() => {
+        const entry = match ? catalog.policies[match[1]] : null;
+        if (match && !entry) fail(404, 'Policy not found.');
+        return mutate(entry, req.method, match?.[2], data);
+      });
+      return json(res, result, creating ? 201 : 200);
+    }
+    fail(404, 'Not found.');
+  } catch (error) {
+    if (!error.status) console.error('API request failed', error.name);
+    json(res, { message: error.status ? error.message : 'An unexpected error occurred.' }, error.status || 500);
+  }
+});
+
+for (const entry of Object.values(catalog.policies)) {
+  if (!entry.archived && entry.status === 'queued') {
+    const restarted = await serialize(async () => {
+      const next = queueReview(entry);
+      await updateCatalog(next);
+      return next;
+    });
+    startReview(restarted);
+  }
+}
+
+server.listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1', () => {
+  console.log('Policy Studio listening at http://' + server.address().address + ':' + server.address().port + ' (' + storage.mode + ')');
+});

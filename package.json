@@ -1,0 +1,14 @@
+{
+  "name": "baskin-policy-studio",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js"
+  },
+  "optionalDependencies": {
+    "disk": "1.14.0"
+  }
+}
