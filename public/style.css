@@ -125,7 +125,38 @@ blockquote {
 #detail-heading { scroll-margin-top: 24px; }
 
 .editor #categories { margin: 0 0 18px; }
+#categories legend { margin-bottom: 8px; font: inherit; font-size: 15px; font-weight: 700; letter-spacing: normal; }
 #categories .choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#categories .choice { display: flex; flex-direction: row; min-height: 48px; margin: 0; font-size: 14px; }
+#categories .choice input {
+  position: static;
+  order: 1;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0 0 0 auto;
+  padding: 0;
+  opacity: 1;
+  accent-color: var(--cobalt);
+  cursor: pointer;
+}
+#categories .choice:has(:focus-visible) { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+#categories .choice input:focus-visible { outline: 0; }
+#categories .food-icon {
+  color: #296343;
+  background: linear-gradient(currentColor, currentColor) left 4px center / 1px 11px no-repeat,
+    linear-gradient(currentColor, currentColor) right 4px center / 1px 11px no-repeat #e3f3e5;
+}
+.food-icon i {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+@media (max-width: 420px) {
+  #categories .choices { grid-template-columns: 1fr; }
+}
 .editor .receipt-text-label { margin-top: 18px; }
 .saved-receipt { display: block; max-width: 100%; max-height: 480px; margin-top: 10px; }
 

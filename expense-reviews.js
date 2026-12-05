@@ -33,9 +33,11 @@ function manualExpense(input, employeeReference) {
 }
 
 function demoExpenseReview({ expense, published }) {
-  const text = [expense.memo, expense.receiptText, expense.categoryHint].join(' ');
+  const foodHint = /^food$/i.test(expense.categoryHint);
+  const text = [expense.memo, expense.receiptText, foodHint ? '' : expense.categoryHint].join(' ');
+  const clientDinner = foodHint ? /\bclient\s+(?:dinners?|meals?)\b/i.test(text) : /\b(?:dinner|food|meal)\b/i.test(text);
   const category = /\b(?:alcohol|beer|wine|liquor)\b/i.test(text) ? 'Alcohol' :
-    /\b(?:dinner|food|meal)\b/i.test(text) ? 'Client dinners' : expense.categoryHint || 'Uncategorized';
+    clientDinner ? 'Client dinners' : foodHint ? 'Food' : expense.categoryHint || 'Uncategorized';
   const normalized = category.toLowerCase();
   const candidates = published.flatMap((policy) => policy.rules.flatMap((rule, ruleIndex) =>
     (rule.category.toLowerCase() === normalized ||
