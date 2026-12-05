@@ -1,4 +1,7 @@
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { getAgentConfig } from './agent/config.js';
+import { exactConflict } from './agent/conflicts.js';
 
 const usable = (value) => typeof value === 'string' && value.trim().length > 0;
 const excerpts = (revision) => [revision.text, ...revision.answers.map(({ answer }) => answer)];
@@ -25,10 +28,7 @@ function validateReview(review, { draft, published }) {
   }
   for (const rule of review.rules) {
     for (const revision of published) {
-      const conflict = revision.rules?.find((active) =>
-        [active.category, active.audience].map((part) => part.trim().toLowerCase()).join('|') ===
-        [rule.category, rule.audience].map((part) => part.trim().toLowerCase()).join('|') &&
-        active.effect !== rule.effect);
+      const conflict = exactConflict(rule, revision);
       if (conflict && !review.findings.some((finding) => finding.related?.revisionId === revision.id &&
         finding.draftQuote === rule.quote && finding.related.quote === conflict.quote)) {
         review.findings.push({
@@ -82,18 +82,32 @@ function demoReview({ draft, published }) {
   return { rules, findings };
 }
 
-export function makeReviewer(mode) {
+export async function makeReviewer(mode) {
   if (mode === 'local') return async (input) => validateReview(demoReview(input), input);
   const key = process.env.MODEL_API_KEY || process.env.OPENAI_API_KEY;
   if (!key) throw new Error('Set MODEL_API_KEY for Archil validation.');
+  const config = getAgentConfig();
   const modelEnv = {
     MODEL_API_KEY: key,
-    MODEL_BASE_URL: (process.env.MODEL_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, ''),
-    MODEL_ID: process.env.MODEL_ID || 'gpt-4.1-mini',
+    MODEL_BASE_URL: config.baseURL,
+    MODEL_ID: config.modelId,
+    POLICY_AGENT_MAX_STEPS: String(config.maxSteps),
   };
+  const [{ createSandbox }, { build }, instructions] = await Promise.all([
+    import('disk'),
+    import('esbuild'),
+    readFile(new URL('./agent/instructions.md', import.meta.url)),
+  ]);
+  const bundle = await build({
+    entryPoints: [fileURLToPath(new URL('./validator.js', import.meta.url))],
+    bundle: true,
+    platform: 'node',
+    target: 'node22',
+    format: 'cjs',
+    write: false,
+  });
+  const script = bundle.outputFiles[0].contents;
   return async (input) => {
-    const { createSandbox } = await import('disk');
-    const script = await readFile(new URL('./validator.js', import.meta.url));
     const sandbox = await createSandbox({
       name: 'baskin-review-' + input.reviewId,
       baseImage: 'node:22-bookworm-slim',
@@ -105,12 +119,13 @@ export function makeReviewer(mode) {
       const setup = await sandbox.exec('mkdir -p /workspace', { timeoutSeconds: 15 });
       if (setup.exitCode !== 0) throw new Error('Could not prepare the Archil workspace');
       await Promise.all([
-        sandbox.files.uploadFile(script, '/workspace/validator.mjs', { mode: 0o400 }),
+        sandbox.files.uploadFile(script, '/workspace/validator.cjs', { mode: 0o400 }),
         sandbox.files.uploadFile(Buffer.from(JSON.stringify(input)), '/workspace/input.json', { mode: 0o400 }),
+        sandbox.files.uploadFile(instructions, '/workspace/instructions.md', { mode: 0o400 }),
       ]);
       const result = await sandbox.exec(
-        'umask 077 && node validator.mjs input.json result.json',
-        { cwd: '/workspace', env: modelEnv, timeoutSeconds: 80 },
+        'umask 077 && node validator.cjs input.json result.json instructions.md',
+        { cwd: '/workspace', env: modelEnv, timeoutSeconds: Math.ceil(config.timeoutMs / 1000) + 15 },
       );
       if (result.exitCode !== 0) throw new Error('Archil worker failed');
       return validateReview(JSON.parse(result.stdout), input);

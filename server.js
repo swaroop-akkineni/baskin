@@ -5,7 +5,7 @@ import { makeReviewer } from './review.js';
 import { makeStorage } from './storage.js';
 
 const storage = await makeStorage();
-const reviewPolicy = makeReviewer(storage.mode);
+const reviewPolicy = await makeReviewer(storage.mode);
 const org = process.env.POLICY_ORG || 'demo';
 if (!/^[a-z0-9_-]+$/i.test(org)) throw new Error('Invalid POLICY_ORG');
 const root = 'orgs/' + org + '/policies/';

@@ -10,5 +10,11 @@
   },
   "optionalDependencies": {
     "disk": "1.14.0"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "2.0.96",
+    "ai": "6.0.343",
+    "esbuild": "0.28.2",
+    "zod": "4.6.7"
   }
 }
