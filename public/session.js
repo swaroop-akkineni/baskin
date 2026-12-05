@@ -4,7 +4,9 @@ async function mountSession() {
     location.replace('/login');
     return null;
   }
-  const { user } = await response.json();
+  const { user, databaseResetEnabled } = await response.json();
+  const settingsLink = document.getElementById('settings-link');
+  if (settingsLink) settingsLink.hidden = !databaseResetEnabled;
   const role = user.role === 'reviewer' ? 'Reviewer' : 'Submitter';
   for (const item of document.querySelectorAll('[data-reviewer]')) {
     item.hidden = user.role !== 'reviewer';

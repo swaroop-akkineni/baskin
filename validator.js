@@ -45,7 +45,6 @@ async function main() {
   )) throw new Error('The agent did not read the published policy snapshot.');
 
   await writeFile(resultPath, JSON.stringify(result.output));
-  console.log(JSON.stringify(result.output));
 }
 
 main().catch((error) => {

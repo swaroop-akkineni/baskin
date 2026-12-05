@@ -10,6 +10,7 @@ function validateReview(review, { draft, published }) {
       (!review.rules.length && !review.findings.length)) throw new Error('Invalid review');
   for (const rule of review.rules) {
     if (![rule.category, rule.audience].every(usable) || typeof rule.evidence !== 'string' ||
+        (rule.requiresReceipt !== null && typeof rule.requiresReceipt !== 'boolean') ||
         !['allow', 'deny'].includes(rule.effect) || !cited(draft, rule.quote) ||
         (rule.capCents !== null && (!Number.isSafeInteger(rule.capCents) || rule.capCents < 0 ||
           !/^[A-Z]{3}$/.test(rule.currency ?? ''))) ||
@@ -41,24 +42,36 @@ function validateReview(review, { draft, published }) {
   return review;
 }
 
+function demoDinnerCap(text) {
+  const allowance = text.trim().replace(/\s+/g, ' ').replace(/[.!]$/, '')
+    .replace(/,? (?:excluding (?:alcohol|wine)|no alcohol|food[- ]only)$/i, '');
+  const [statement, amount, ...extra] = allowance.split(/\s+up to\s+/i);
+  const dinnerIsAllowed = /^(?:client|business) dinners? (?:(?:(?:is|are|may be|can be) )?(?:reimbursable|reimbursed|allowed|eligible)|qualif(?:y|ies))(?: for reimbursement)?$/i;
+  const companyAllowsDinner = /^(?:we |the company )?(?:allow|reimburse)s? (?:client|business) dinners?$/i;
+  if (extra.length || !(dinnerIsAllowed.test(statement) || companyAllowsDinner.test(statement))) return undefined;
+  if (amount === undefined) return null;
+  const match = /^\$((?:\d{1,3}(?:,\d{3})+|\d+))(?:\.(\d{1,2}))?$/.exec(amount);
+  if (!match) return undefined;
+  const cents = Number(match[1].replaceAll(',', '') + (match[2] || '').padEnd(2, '0'));
+  return Number.isSafeInteger(cents) ? cents : undefined;
+}
+
 function demoReview({ draft, published }) {
   const input = excerpts(draft);
   const excludesAlcohol = (text) =>
     /(?:food[- ]only|only\s+(?:the\s+)?food|excluding\s+(?:alcohol|wine)|no\s+alcohol|alcohol[^.]{0,45}(?:never|not|excluded|ineligible))/i.test(text);
-  const dinner = input.find((text) => /(?:client|business) dinners?/i.test(text));
+  const dinner = input.find((text) => /(?:client|business)\s+dinners?/i.test(text));
   const exclusion = input.find(excludesAlcohol);
   const alcoholPolicy = published.find((item) => excerpts(item).some((text) => /alcohol/i.test(text) && excludesAlcohol(text)));
-  const amount = dinner?.match(/\$(\d{1,7})(?:\.(\d{1,2}))?\b/);
+  const cap = dinner && demoDinnerCap(dinner);
   const rules = [];
   const findings = [];
   const rule = (category, effect, quote, capCents = null) => ({
-    category, audience: 'All employees', effect, evidence: '', capCents,
+    category, audience: 'All employees', effect, evidence: '', requiresReceipt: false, capCents,
     currency: capCents === null ? null : 'USD', budgetBucket: null, quote,
   });
   if (exclusion && /alcohol/i.test(exclusion)) rules.push(rule('Alcohol', 'deny', exclusion));
-  if (dinner && /reimburs|allow|qualif|eligible/i.test(dinner) &&
-      !/\b(?:not|never)\s+(?:reimbursable|allowed|eligible)\b/i.test(dinner)) {
-    const cap = amount ? Number(amount[1]) * 100 + Number((amount[2] || '').padEnd(2, '0')) : null;
+  if (dinner && cap !== undefined) {
     rules.push(rule(exclusion ? 'Client dinner food' : 'Client dinners', 'allow', dinner, cap));
     if (alcoholPolicy && !exclusion) {
       findings.push({
@@ -69,7 +82,7 @@ function demoReview({ draft, published }) {
       });
     }
   }
-  if (!rules.length) {
+  if (!rules.length || (dinner && cap === undefined)) {
     findings.push({
       question: 'Can you restate this as a client dinner allowance or an alcohol exclusion for the demo?',
       example: 'Client dinners are reimbursable up to $100, excluding alcohol.',

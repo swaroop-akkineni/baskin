@@ -70,7 +70,7 @@ export function assessExpense(report, expense, published, company) {
   if (caps.some((rule) => rule.currency !== expense.currency || digits(expense.currency) !== 2)) {
     return escalate('A policy cap requires a currency or precision check.');
   }
-  if (!expense.receiptText && rules.some(({ evidence }) => /\breceipt\b/i.test(evidence))) {
+  if (!expense.receiptText && rules.some(({ evidence, requiresReceipt }) => requiresReceipt === true || /\breceipt\b/i.test(evidence))) {
     return escalate('The applicable policy refers to receipt evidence that was not available.');
   }
   const conflictingRule = published.some((policy) => policy.rules.some((rule) =>

@@ -5,6 +5,7 @@ import { makeReviewer } from './review.js';
 import { makeStorage } from './storage.js';
 import { MongoClient } from 'mongodb';
 import { makeExpenseRoutes, readForm, readReceipt } from './expenses.js';
+import { makeReimbursementReviews } from './reimbursement-reviews.js';
 import { configuredReceiptExtractor } from './receipt-extraction.js';
 import { makeExpenses } from './expense-reviews.js';
 import { makeRampClient, rampEvent } from './ramp.js';
@@ -22,7 +23,8 @@ const mongo = new MongoClient(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27
   writeConcern: { w: 'majority' },
 });
 const expenseDb = mongo.db(process.env.MONGODB_DATABASE || 'reimbursement_mock');
-const handleExpense = makeExpenseRoutes(expenseDb.collection('expenses'), () => expenseDb.command({ ping: 1 }));
+const legacyCollection = expenseDb.collection('expenses');
+const databaseResetEnabled = process.env.BASKIN_ENABLE_DATABASE_RESET === 'true';
 const org = process.env.POLICY_ORG || 'demo';
 if (!/^[a-z0-9_-]+$/i.test(org)) throw new Error('Invalid POLICY_ORG');
 const root = 'orgs/' + org + '/policies/';
@@ -114,6 +116,10 @@ const expenses = await makeExpenses({
     return { version: snapshot.publishedVersion, published: await publishedPolicies(snapshot) };
   },
 });
+const legacyReviews = makeReimbursementReviews(legacyCollection, expenses);
+const handleExpense = makeExpenseRoutes(legacyCollection, () => expenseDb.command({ ping: 1 }), extractReceipt, legacyReviews);
+if (process.env.MONGODB_URI) legacyReviews.start();
+
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -234,6 +240,8 @@ const assets = new Map(await Promise.all([
   ['/login', './public/login.html', 'text/html'],
   ['/brand.svg', './public/brand.svg', 'image/svg+xml'],
   ['/sundae.svg', './public/sundae.svg', 'image/svg+xml'],
+  ['/settings', './public/settings.html', 'text/html'],
+  ['/settings.js', './public/settings.js', 'text/javascript'],
   ['/login.js', './public/login.js', 'text/javascript'],
   ['/session.js', './public/session.js', 'text/javascript'],
   ['/theme.css', './public/theme.css', 'text/css'],
@@ -309,7 +317,33 @@ const server = createServer(async (req, res) => {
       }
       fail(401, 'Sign in to Baskin.');
     }
-    if (req.method === 'GET' && path === '/api/session') return json(res, { user });
+    if (req.method === 'GET' && path === '/api/session') {
+      return json(res, { user, databaseResetEnabled: canReview(user) && databaseResetEnabled });
+    }
+    if (path === '/settings' || path === '/settings.js' || path === '/api/settings/database') {
+      requireReviewer(user);
+      if (!databaseResetEnabled) fail(404, 'Database reset is disabled.');
+    }
+    if (path === '/api/settings/database') {
+      if (req.method !== 'DELETE') {
+        res.setHeader('Allow', 'DELETE');
+        fail(405, 'Use DELETE to wipe the database.');
+      }
+      const { host, origin } = req.headers;
+      if ((origin && origin !== (publicOrigin || 'http://' + host) && origin !== 'https://' + host) ||
+          req.headers['sec-fetch-site'] === 'cross-site') fail(403, 'Open Settings on this app to wipe the database.');
+      if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) fail(415, 'Send a JSON confirmation.');
+      const body = await readBody(req);
+      if (body?.confirm !== 'wipe db' || Object.keys(body).length !== 1) fail(400, 'Confirm the database wipe in Settings.');
+      if (['admin', 'config', 'local'].includes(expenseDb.databaseName.toLowerCase())) fail(403, 'Cannot wipe a MongoDB system database.');
+      try {
+        await handleExpense.resetDatabase(() => expenseDb.dropDatabase());
+      } catch (error) {
+        console.error('MongoDB wipe failed', error.name);
+        fail(503, 'Could not confirm the database reset and indexes. Check the MongoDB connection and permissions.');
+      }
+      return json(res, { wiped: true });
+    }
     if (path === '/' && !canReview(user)) {
       res.writeHead(303, { Location: '/expenses' });
       return res.end();

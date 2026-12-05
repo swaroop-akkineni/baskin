@@ -269,6 +269,12 @@ export async function makeExpenses({ storage, org, serialize, getPolicies, getPo
         { kind: 'manual' }, manualExpense(input, auth.employeeReference(user.id)), user.id, attachment);
       return { ...result, expense: view(result.expense, user) };
     },
+    getReimbursement(id) {
+      return entries[expenseId(['reimbursement', id])];
+    },
+    submitReimbursement(id, expense) {
+      return submit(expenseId(['reimbursement', id]), { kind: 'reimbursement', resourceId: id }, expense);
+    },
     submitRamp(source) {
       return submit(expenseId(['ramp', source.businessId, source.resource, source.resourceId]),
         { ...source, kind: 'ramp' }, null);

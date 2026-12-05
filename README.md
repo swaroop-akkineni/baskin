@@ -63,14 +63,22 @@ Local mode uses a sample-rule validator.
 
 Submitters land on [the reimbursement form](http://127.0.0.1:3000/expenses)
 after signing in. The older `/reimbursements/` link opens this same screen.
-Upload a PNG or JPEG receipt, use the sample, or provide itemized text. Enter
-the amount and category, then view the status under **Your expenses**.
+Upload a PNG or JPEG receipt, use the sample, or provide itemized text. Select
+**Autofill from receipt** to extract the merchant, total, currency when visible,
+and line items. Check the editable fields, choose a category, and submit. Track
+the review under **Your expenses**. Autofill uses Gemini when `GEMINI_API_KEY`
+is configured and otherwise uses the vision-capable model configured through
+`RECEIPT_MODEL_ID` or `MODEL_ID`.
 Reviewers use the same route for the review inbox.
 
 In Archil mode, new uploads are stored with the expense in Archil. The reviewer
 and submitter can open the saved receipt. The agent can transcribe the receipt
 in its sandbox when the model supports image input. If transcription is
 unavailable, reviewers can still inspect the original image.
+
+For local administration of the legacy MongoDB database, set
+`BASKIN_ENABLE_DATABASE_RESET=true` to expose Settings to reviewers. The reset
+requires confirmation and applies to the configured MongoDB database.
 
 ### Legacy MongoDB reimbursement API
 

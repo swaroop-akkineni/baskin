@@ -4,12 +4,14 @@ import test from 'node:test';
 import { ObjectId } from 'mongodb';
 import sharp from 'sharp';
 import { makeExpenseRoutes } from '../expenses.js';
+import { makeExpenses } from '../expense-reviews.js';
+import { makeReimbursementReviews } from '../reimbursement-reviews.js';
 
 const pixels = { width: 12, height: 20, channels: 3, background: 'white' };
 const png = await sharp({ create: pixels }).png().toBuffer();
 const jpeg = await sharp({ create: pixels }).jpeg().toBuffer();
 
-async function fixture(t) {
+async function fixture(t, extractReceipt, reviewEngine) {
   const documents = [];
   const collection = {
     insertOne: t.mock.fn(async (doc) => {
@@ -18,12 +20,20 @@ async function fixture(t) {
       return { acknowledged: true, insertedId: doc._id };
     }),
     findOne: t.mock.fn(async (filter) => documents.find((doc) => doc._id.equals(filter._id)) ?? null),
+    updateOne: t.mock.fn(async (filter, update) => {
+      const doc = documents.find((doc) => doc._id.equals(filter._id) && doc.review_pending === filter.review_pending);
+      if (doc) Object.assign(doc, update.$set);
+    }),
     find: t.mock.fn((filter, options) => ({
       toArray: async () => documents.toSorted((a, b) => b.submitted_at - a.submitted_at).slice(0, options.limit),
+      async *[Symbol.asyncIterator]() {
+        for (const doc of documents) if (doc.review_pending === filter.review_pending) yield doc;
+      },
     })),
   };
   const ping = t.mock.fn(async () => {});
-  const route = makeExpenseRoutes(collection, ping);
+  const reviews = reviewEngine && makeReimbursementReviews(collection, reviewEngine);
+  const route = makeExpenseRoutes(collection, ping, extractReceipt, reviews);
   const server = createServer(async (req, res) => {
     try {
       if (!await route(req, res, new URL(req.url, 'http://localhost').pathname)) {
@@ -37,15 +47,19 @@ async function fixture(t) {
   t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
   const base = 'http://127.0.0.1:' + server.address().port;
   const get = (path = '/api/expenses') => fetch(base + path);
-  const submit = (fields = {}, bytes = png, type = 'image/png') => {
+  const upload = (path, fields, bytes, type) => {
     const data = new FormData();
-    for (const [key, value] of Object.entries({ category: 'gym', ...fields })) {
+    for (const [key, value] of Object.entries(fields)) {
       if (value !== null) for (const part of [].concat(value)) data.append(key, part);
     }
     if (bytes !== null) data.set('receipt', new Blob([bytes], { type }), 'receipt');
-    return fetch(base + '/api/expenses', { method: 'POST', body: data });
+    return fetch(base + path, { method: 'POST', body: data });
   };
-  return { base, get, submit, collection, documents, ping };
+  const submit = (fields = {}, bytes = png, type = 'image/png') =>
+    upload('/api/expenses', { category: 'gym', ...fields }, bytes, type);
+  const extract = (fields = {}, bytes = png, type = 'image/png') =>
+    upload('/api/expenses/extract', fields, bytes, type);
+  return { base, get, submit, extract, collection, documents, ping, reviews };
 }
 
 async function assertError(response, status, code) {
@@ -53,6 +67,14 @@ async function assertError(response, status, code) {
   assert.equal(response.status, status, JSON.stringify(body));
   assert.equal(body.error.code, code);
   assert.ok(typeof body.error.message === 'string' && body.error.message.trim());
+}
+
+function isolateLocalReview(t) {
+  for (const key of ['EXPENSE_BUDGETS_JSON', 'FINANCE_CONTEXT_URL', 'HR_CONTEXT_URL']) {
+    const previous = process.env[key];
+    delete process.env[key];
+    t.after(() => { if (previous !== undefined) process.env[key] = previous; });
+  }
 }
 
 test('a receipt without an amount is stored verbatim and can be retrieved by ID', async (t) => {
@@ -92,6 +114,97 @@ test('a positive amount in cents accompanies the saved expense and its summary',
     assert.equal(documents[i].currency, 'USD');
     assert.deepEqual(await (await get(response.headers.get('location'))).json(), expense);
   }
+});
+
+test('confirmed receipt fields are stored and returned with leading and trailing whitespace removed', async (t) => {
+  const { submit, get, documents } = await fixture(t);
+  const values = {
+    merchant: 'Example Gym', purchaser: 'Riley Sample', merchant_address: 'Example City, NY',
+    purchase_date: '2024-02-29', posted_date: '2024-03-01',
+  };
+  const result = await submit(Object.fromEntries(
+    Object.entries(values).map(([field, value]) => [field, ' ' + value + ' '])));
+  assert.equal(result.status, 201);
+  const expense = await result.json();
+  for (const [field, expected] of Object.entries(values)) {
+    assert.equal(documents[0][field], expected);
+    assert.equal(expense[field], expected);
+  }
+  assert.deepEqual(await (await get(result.headers.get('location'))).json(), expense);
+  assert.deepEqual(await (await get()).json(), { expenses: [expense] });
+
+  const blank = await submit({ merchant: '', purchaser: '   ', merchant_address: ' ', purchase_date: '' });
+  assert.equal(blank.status, 201);
+  const blankExpense = await blank.json();
+  assert.ok(Object.keys(values).every((field) => !Object.hasOwn(blankExpense, field)));
+});
+
+test('invalid reviewed receipt fields are rejected before inserting the expense', async (t) => {
+  const { submit, collection } = await fixture(t);
+  for (const [field, value] of [
+    ['purchase_date', '2026-02-29'],
+    ['purchase_date', '0000-01-01'],
+    ['posted_date', '2026-04-31'],
+    ['posted_date', '4/30/2026'],
+    ['merchant', 'x'.repeat(161)],
+    ['merchant', ['Merchant A', 'Merchant B']],
+    ['purchaser', new Blob(['Not a field value'])],
+    ['merchant_address', 'x'.repeat(321)],
+    ['receipt_text', 'x'.repeat(4001)],
+    ['receipt_text', ['first', 'second']],
+  ]) {
+    await assertError(await submit({ [field]: value }), 400, 'invalid_' + field);
+  }
+  assert.equal(collection.insertOne.mock.callCount(), 0);
+});
+
+test('receipt extraction uses validated image bytes and never queries or writes the database', async (t) => {
+  const details = {
+    merchant: 'Example Gym', amount_cents: 12_500, currency: 'USD',
+    purchase_date: '2026-12-03', posted_date: null, purchaser: null, merchant_address: null,
+  };
+  const extractor = t.mock.fn(async () => details);
+  const { get, extract, collection, ping } = await fixture(t, extractor);
+  assert.deepEqual(await (await get('/api/expenses/extract')).json(), { enabled: true });
+  const valid = await extract({}, jpeg, 'image/jpeg');
+  assert.equal(valid.status, 200);
+  assert.deepEqual(await valid.json(), { details });
+  assert.deepEqual(extractor.mock.calls[0].arguments[0], {
+    data: jpeg, content_type: 'image/jpeg', size_bytes: jpeg.byteLength,
+  });
+
+  await assertError(await extract({}, null), 400, 'invalid_receipt');
+  await assertError(await extract({}, png, 'image/gif'), 415, 'unsupported_media_type');
+  await assertError(await extract({ category: 'gym' }), 400, 'invalid_request');
+  assert.equal(extractor.mock.callCount(), 1);
+  for (const operation of [collection.insertOne, collection.findOne, collection.find, ping]) {
+    assert.equal(operation.mock.callCount(), 0);
+  }
+});
+
+test('extraction is disabled when no extractor is configured', async (t) => {
+  const { get, extract, collection } = await fixture(t);
+  assert.deepEqual(await (await get('/api/expenses/extract')).json(), { enabled: false });
+  await assertError(await extract(), 503, 'extraction_unavailable');
+  assert.equal(collection.insertOne.mock.callCount(), 0);
+});
+
+test('extraction provider errors are recoverable and details stay private', async (t) => {
+  let status;
+  const { extract, collection } = await fixture(t, async () => {
+    throw Object.assign(new Error('internal provider details'), { status });
+  });
+  for (const [providerStatus, expectedStatus, code] of [
+    [401, 502, 'extraction_failed'],
+    [429, 429, 'extraction_rate_limited'],
+    [504, 504, 'extraction_timeout'],
+  ]) {
+    status = providerStatus;
+    const response = await extract();
+    await assertError(response.clone(), expectedStatus, code);
+    assert.doesNotMatch(await response.text(), /internal provider details/);
+  }
+  assert.equal(collection.insertOne.mock.callCount(), 0);
 });
 
 test('list requests the 50 most recent submissions without receipt bytes', async (t) => {
@@ -184,4 +297,98 @@ test('database errors produce a recoverable error without exposing connection de
     await assertError(response.clone(), 503, 'database_unavailable');
     assert.doesNotMatch(await response.text(), /internal database connection details/);
   }
+});
+
+const reviewerAccount = { id: 'fixture-reviewer', role: 'reviewer', name: 'Review User' };
+
+test('a saved reimbursement reaches the review agent once across handoff failures and recovery', async (t) => {
+  isolateLocalReview(t);
+  const state = new Map();
+  let writes = Promise.resolve();
+  const getPolicies = t.mock.fn(async () => ({
+    version: 1, published: [{ id: 'gym-policy', title: 'Gym membership', rules: [{
+      category: 'gym', audience: 'All employees', effect: 'allow', evidence: 'receipt',
+      capCents: 1500, currency: 'USD', budgetBucket: null, quote: 'Gym memberships up to $15 with a receipt.',
+    }] }],
+  }));
+  const storage = { mode: 'local', read: async (key) => state.get(key),
+    write: t.mock.fn(async (key, value) => state.set(key, structuredClone(value))) };
+  const engine = () => makeExpenses({ storage, org: 'test', getPolicies, getPolicyVersion: () => 1,
+    serialize(task) {
+      const result = writes.then(task);
+      writes = result.catch(() => {});
+      return result;
+    } });
+  let reviewer = await engine();
+  const { submit, get, collection, documents, extract } = await fixture(t, async () => ({}), reviewer);
+  assert.equal((await extract()).status, 200);
+  collection.insertOne.mock.mockImplementationOnce(async () => { throw new Error('Mongo unavailable'); });
+  await assertError(await submit(), 503, 'database_unavailable');
+  assert.equal(reviewer.list(reviewerAccount).length, 0);
+  storage.write.mock.mockImplementationOnce(async () => { throw new Error('Policy store unavailable'); });
+  const created = await submit({ amount_cents: '2000', merchant: 'Studio', receipt_text: '  Monthly membership $20  ',
+    purchaser: 'Unverified name', purchase_date: '2026-12-05' });
+  assert.equal(created.status, 201);
+  const location = created.headers.get('location');
+  const receipt = await created.json();
+  assert.deepEqual(receipt.review, { status: 'queued' });
+  assert.equal(receipt.receipt_text, 'Monthly membership $20');
+  const [doc] = documents;
+  assert.equal(doc.review_pending, true);
+  const legacy = { ...doc, _id: new ObjectId() };
+  delete legacy.review_pending;
+  documents.push(legacy);
+
+  const bridge = makeReimbursementReviews(collection, reviewer);
+  collection.updateOne.mock.mockImplementationOnce(async () => { throw new Error('Mongo acknowledgment unavailable'); });
+  await bridge.recover();
+  assert.equal(doc.review_pending, true);
+  await bridge.recover();
+  assert.equal(doc.review_pending, false);
+  await t.waitFor(() => reviewer.list(reviewerAccount)[0].status === 'approved');
+  assert.equal(reviewer.list(reviewerAccount).length, 1);
+  const [entry] = reviewer.list(reviewerAccount);
+  assert.deepEqual(entry.source, { kind: 'reimbursement', resourceId: receipt.id });
+  assert.deepEqual(entry.expense, { merchant: 'Studio', amountMinor: 2000, currency: 'USD', categoryHint: 'gym',
+    receiptText: 'Monthly membership $20', purchaseDate: '2026-12-05', memo: '', department: '', employeeReference: '' });
+  assert.equal(getPolicies.mock.callCount(), 1);
+  const expected = { id: entry.id, status: 'approved', approvedMinor: 1500, reason: entry.report.reason };
+  assert.deepEqual((await (await get(location)).json()).review, expected);
+  const list = (await (await get()).json()).expenses;
+  assert.deepEqual(list.find((item) => item.id === receipt.id).review, expected);
+  assert.ok(!Object.hasOwn(list.find((item) => item.id !== receipt.id), 'review'));
+  // Simulate a restart with a pending acknowledgment. The recorded decision and budget debit survive replay.
+  reviewer = await engine();
+  doc.review_pending = true;
+  await makeReimbursementReviews(collection, reviewer).recover();
+  assert.deepEqual(reviewer.list(reviewerAccount), [entry]);
+  assert.equal(getPolicies.mock.callCount(), 1);
+});
+
+test('an exhausted budget explains a decline even when policy would allow the expense', () => {
+  const bridge = makeReimbursementReviews(null, { getReimbursement: () => ({
+    id: 'review', status: 'declined', approvedMinor: 0, budgetRemainingMinor: 0,
+    report: { decision: 'approve', reason: 'Gym memberships qualify.' },
+  }) });
+  const review = bridge.summary({ _id: new ObjectId(), review_pending: false });
+  assert.equal(review.status, 'declined');
+  assert.match(review.reason, /no budget was available/);
+});
+
+test('an amountless receipt enters human review and reimbursement history reflects resolution', async (t) => {
+  isolateLocalReview(t);
+  const reviewer = await makeExpenses({ storage: { mode: 'local', read: async () => null, write: async () => {} },
+    org: 'test', serialize: (task) => task(), getPolicies: t.mock.fn(), getPolicyVersion: () => 1 });
+  const { get, submit } = await fixture(t, null, reviewer);
+  const response = await submit();
+  assert.equal(response.status, 201);
+  const receipt = await response.json();
+  await t.waitFor(() => reviewer.get(receipt.review.id, reviewerAccount)?.status === 'needs_review');
+  const entry = reviewer.get(receipt.review.id, reviewerAccount);
+  assert.equal(entry.expense.receiptText, '');
+  assert.equal(entry.expense.amountMinor, null);
+  await reviewer.decide(entry.id, { decision: 'decline', note: 'Amount missing from the request.' }, reviewerAccount);
+  const result = await (await get(response.headers.get('location'))).json();
+  assert.equal(result.status, 'submitted');
+  assert.deepEqual(result.review, { id: entry.id, status: 'declined', reason: 'Amount missing from the request.' });
 });
