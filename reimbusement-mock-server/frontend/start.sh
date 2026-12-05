@@ -6,6 +6,6 @@ if [ "$#" -gt 1 ]; then
     exit 2
 fi
 
-cd "$(dirname "$0")/../.."
+CDPATH= cd -- "$(dirname -- "$0")/../.."
 export PORT="${1:-4173}"
-exec npm start
+exec ./start.sh

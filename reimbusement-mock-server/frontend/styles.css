@@ -468,6 +468,22 @@ legend { padding: 0; margin-bottom: 11px; }
 #expenses-count, .history-message { color: var(--muted); font-size: 13px; }
 .history-message { margin: 12px 0 0; line-height: 1.5; }
 
+.history-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 12px;
+  padding: 8px 11px;
+  border-radius: 7px;
+  color: #862d27;
+  background: #fff1ed;
+  font-size: 13px;
+}
+
+.history-error p { margin: 0; }
+.history-error button { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+
 .history-table {
   width: 100%;
   margin-top: 14px;
@@ -519,6 +535,11 @@ legend { padding: 0; margin-bottom: 11px; }
   background: var(--soft-green);
   font-size: 11px;
   font-weight: 650;
+}
+
+.expense-status.is-demo {
+  color: #705534;
+  background: #f5eee2;
 }
 
 .sr-only {

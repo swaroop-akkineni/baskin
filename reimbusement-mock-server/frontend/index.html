@@ -17,7 +17,6 @@
         <a href="/">Policies</a>
         <a href="/reimbursements/" aria-current="page">Reimbursements</a>
       </nav>
-      <span class="site-mode">Demo mode</span>
     </div>
   </header>
 
@@ -89,7 +88,7 @@
 
           <p id="form-error" class="form-error" role="alert" hidden></p>
           <div class="form-footer">
-            <span>Demo history stays in this browser.</span>
+            <span>Your receipt is uploaded when you submit.</span>
             <button id="submit-expense" class="primary" type="submit">
               <span id="submit-label">Submit expense</span><span aria-hidden="true">→</span>
             </button>
@@ -99,7 +98,7 @@
         <div id="confirmation" class="confirmation" hidden>
           <span class="success-icon" aria-hidden="true">✓</span>
           <h2>Expense submitted</h2>
-          <p>Your demo submission is complete.</p>
+          <p>Your receipt and expense details were saved.</p>
           <dl>
             <div><dt>Amount</dt><dd id="confirmation-amount"></dd></div>
             <div><dt>Category</dt><dd id="confirmation-category"></dd></div>
@@ -144,7 +143,12 @@
         <h2 id="expenses-heading" tabindex="-1">Your expenses</h2>
         <span id="expenses-count" hidden></span>
       </div>
-      <p id="expenses-empty" class="history-message">Your submitted expenses will appear here.</p>
+      <p id="expenses-loading" class="history-message" role="status" hidden>Loading expenses…</p>
+      <div id="expenses-error" class="history-error" hidden>
+        <p id="expenses-error-message" role="status"></p>
+        <button id="retry-expenses" class="text-button" type="button">Retry</button>
+      </div>
+      <p id="expenses-empty" class="history-message" hidden>Your submitted expenses will appear here.</p>
       <div id="expenses-table-wrap" hidden>
         <table class="history-table" aria-labelledby="expenses-heading">
           <thead>
@@ -158,7 +162,8 @@
           <tbody id="expenses-body"></tbody>
         </table>
       </div>
-      <p id="expenses-storage-note" class="history-message" role="status" hidden></p>
+      <p id="expenses-limit" class="history-message" hidden>Showing the latest 50 saved expenses.</p>
+      <p id="expenses-legacy-note" class="history-message" hidden>Demo entries are stored in this browser.</p>
     </section>
   </main>
 </body>

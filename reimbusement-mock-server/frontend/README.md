@@ -1,15 +1,15 @@
 # Reimbursement mock frontend
 
-The reimbursement page runs inside the Baskin app. With Node.js 22 or later, run `npm start` from the repo root and select **Reimbursements** in the navigation. The default URL is [http://127.0.0.1:3000/reimbursements/](http://127.0.0.1:3000/reimbursements/).
+With Docker and Docker Compose running, use `./start.sh` from the repo root to start Baskin and MongoDB. Select **Reimbursements** in the app or open [http://127.0.0.1:3000/reimbursements/](http://127.0.0.1:3000/reimbursements/).
 
-To use the same port as the original preview and retain history saved on that port, run:
+To start the same app on the original preview port, run this from the repo root.
 
 ```sh
 ./reimbusement-mock-server/frontend/start.sh
 ```
 
-Open [http://127.0.0.1:4173/reimbursements/](http://127.0.0.1:4173/reimbursements/). Pass a different port as the first argument if needed. Restart the app after editing the frontend.
+Open [http://127.0.0.1:4173/reimbursements/](http://127.0.0.1:4173/reimbursements/). Pass a different port as the first argument if needed. Rerun the launcher after editing the frontend to rebuild the app.
 
-Try a local receipt or the included sample, enter a USD amount, choose a category, and submit. **Your expenses** shows demo submissions in this browser, newest first. History stores the expense ID, amount, category, status, and date. Reloading clears the form and receipt preview.
+Try a local receipt or the included sample, enter a USD amount, choose a category, and submit. **Your expenses** shows the latest 50 MongoDB submissions, newest first. The server stores the original image with the expense. Metadata from the browser-only preview appears with a **Demo** label on its original browser origin and stays there.
 
-When the backend supports amounts, wire the submission function to `POST /api/expenses`. The current backend contract accepts multipart `receipt` and `category`. The demo represents the amount as integer cents and the currency as `USD`.
+The form uses `POST /api/expenses` with multipart `receipt`, `category`, `amount_cents`, and `currency` fields. History uses `GET /api/expenses`.
