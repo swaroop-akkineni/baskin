@@ -12,7 +12,7 @@ Open [http://127.0.0.1:4173/reimbursements/](http://127.0.0.1:4173/reimbursement
 
 Try a local receipt or the included sample, enter a USD amount, choose a category, and submit. **Your expenses** shows the latest 50 MongoDB submissions, newest first. The server stores the original image with the expense. Metadata from the browser-only preview appears with a **Demo** label on its original browser origin and stays there.
 
-The form uses `POST /api/expenses` with multipart `receipt`, `category`, `amount_cents`, and `currency` fields and optional reviewed receipt details. History uses `GET /api/expenses`.
+The form uses `POST /api/expenses` with multipart `receipt`, `category`, `amount_cents`, and `currency` fields and optional reviewed receipt details. Each saved submission is queued for policy review. The confirmation and **Your expenses** show the outcome. **View review** opens the evidence and decision on this page. History uses `GET /api/expenses`.
 
 ## Receipt autofill
 
@@ -30,7 +30,8 @@ When autofill is enabled, selecting a receipt sends its image to Gemini. The sug
   "purchase_date": "2026-12-03",
   "posted_date": null,
   "purchaser": null,
-  "merchant_address": "Boston, MA 02110"
+  "merchant_address": "Boston, MA 02110",
+  "receipt_text": "Field guide $23.99"
 }
 ```
 

@@ -11,6 +11,7 @@ const details = {
   posted_date: null,
   purchaser: null,
   merchant_address: 'Brooklyn, NY',
+  receipt_text: 'Field guide $64.00',
 };
 
 function geminiResult(value) {
@@ -27,7 +28,7 @@ test('missing Gemini credentials leave the receipt extractor disabled', () => {
   assert.equal(makeReceiptExtractor({ apiKey: ' ' }), null);
 });
 
-test('sends a constrained seven-field GenerateContent request and parses the model JSON', async () => {
+test('requests editable receipt fields and itemized evidence in one Gemini call', async () => {
   const extract = makeReceiptExtractor({
     apiKey: 'test-key',
     fetchImpl: async (url, request) => {
@@ -65,6 +66,7 @@ test('does not prefill invalid values or unexpected properties from model output
       posted_date: '2024-02-29',
       purchaser: ' ',
       merchant_address: 'x'.repeat(321),
+      receipt_text: 'x'.repeat(4001),
       unexpected: 'do not return this',
     }),
   });
@@ -76,6 +78,7 @@ test('does not prefill invalid values or unexpected properties from model output
     posted_date: '2024-02-29',
     purchaser: null,
     merchant_address: null,
+    receipt_text: null,
   });
 });
 

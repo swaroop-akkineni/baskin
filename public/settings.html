@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fff9f2">
+  <title>Baskin · Settings</title>
+  <link rel="icon" type="image/svg+xml" href="/brand.svg">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/navigation.css">
+  <script type="module" src="/settings.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="site-brand" href="/"><img src="/brand.svg" alt="" width="36" height="36"><span>Baskin<span class="brand-dot">.</span></span></a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="/">Policies</a>
+        <a href="/reimbursements/">Reimbursements</a>
+      </nav>
+      <a class="site-settings" href="/settings" aria-current="page">Settings</a>
+    </div>
+  </header>
+  <main>
+    <header class="settings-heading">
+      <p class="kicker">Baskin finance studio</p>
+      <h1>Settings</h1>
+    </header>
+    <section class="panel settings-panel" aria-labelledby="database-title">
+      <h2 id="database-title">MongoDB database</h2>
+      <p id="wipe-description">Permanently delete all data in the app’s MongoDB database, including reimbursements and receipt images. Policies, review decisions, and budget allocations are stored separately and will remain.</p>
+      <button type="button" id="wipe-db" aria-describedby="wipe-description">wipe db</button>
+      <p id="wipe-status" class="settings-status" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>

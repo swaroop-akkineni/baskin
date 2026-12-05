@@ -1,11 +1,15 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { makeReviewer } from './review.js';
+import { makeStorage } from './storage.js';
 import { MongoClient } from 'mongodb';
 import { makeExpenseRoutes } from './expenses.js';
 import { makeReceiptExtractor } from './receipt-extraction.js';
-import { makeReviewer } from './review.js';
-import { makeStorage } from './storage.js';
+import { makeReimbursementReviews } from './reimbursement-reviews.js';
+import { makeExpenses } from './expense-reviews.js';
+import { startWorkspaceCleanup } from './expense-workspace.js';
+import { makeRampClient, rampEvent } from './ramp.js';
 
 const storage = await makeStorage();
 const reviewPolicy = await makeReviewer(storage.mode);
@@ -16,14 +20,10 @@ const mongo = new MongoClient(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27
   writeConcern: { w: 'majority' },
 });
 const expenseDb = mongo.db(process.env.MONGODB_DATABASE || 'reimbursement_mock');
-const extractReceipt = makeReceiptExtractor({
-  apiKey: process.env.GEMINI_API_KEY,
-  model: process.env.GEMINI_MODEL?.trim() || undefined,
-});
-const handleExpense = makeExpenseRoutes(expenseDb.collection('expenses'), () => expenseDb.command({ ping: 1 }), extractReceipt);
 const org = process.env.POLICY_ORG || 'demo';
 if (!/^[a-z0-9_-]+$/i.test(org)) throw new Error('Invalid POLICY_ORG');
 const root = 'orgs/' + org + '/policies/';
+if (storage.mode === 'archil') startWorkspaceCleanup(storage, 'orgs/' + org + '/');
 const catalogKey = root + 'catalog.json';
 const revisionKey = (id, revision) => root + id + '/revisions/' + revision + '.json';
 const reviewKey = (id, review) => root + id + '/reviews/' + review + '.json';
@@ -31,6 +31,11 @@ let catalog = await storage.read(catalogKey) || { publishedVersion: 0, policies:
 let writes = Promise.resolve();
 let reviewQueue = Promise.resolve();
 const activeJobs = new Set();
+const rampSecret = process.env.RAMP_WEBHOOK_SECRET;
+const challengeKey = 'orgs/' + org + '/integrations/ramp-verification.json';
+const digest = (value) => createHash('sha256').update(value).digest();
+const adminHash = process.env.ADMIN_PASSWORD ?
+  digest('Basic ' + Buffer.from('admin:' + process.env.ADMIN_PASSWORD).toString('base64')) : null;
 
 function serialize(task) {
   const result = writes.then(task);
@@ -71,14 +76,7 @@ async function runReview(entry, snapshot) {
   let review;
   try {
     const draft = await storage.read(revisionKey(entry.id, entry.draftId));
-    const published = await Promise.all(Object.values(snapshot.policies)
-      .filter((item) => item.id !== entry.id && !item.archived && item.publishedId)
-      .map(async (item) => {
-        const revision = await storage.read(revisionKey(item.id, item.publishedId));
-        const publishedReview = await storage.read(reviewKey(item.id, item.publishedReviewId));
-        if (!revision || !publishedReview?.rules) throw new Error('Missing published policy data');
-        return { ...revision, rules: publishedReview.rules };
-      }));
+    const published = await publishedPolicies(snapshot, entry.id);
     if (!draft) throw new Error('Missing draft');
     review = await reviewPolicy({ reviewId: entry.reviewId, draft, published });
   } catch (error) {
@@ -97,11 +95,40 @@ async function runReview(entry, snapshot) {
   });
 }
 
+function publishedPolicies(snapshot, excludeId) {
+  return Promise.all(Object.values(snapshot.policies)
+    .filter((item) => item.id !== excludeId && !item.archived && item.publishedId)
+    .map(async (item) => {
+      const revision = await storage.read(revisionKey(item.id, item.publishedId));
+      const publishedReview = await storage.read(reviewKey(item.id, item.publishedReviewId));
+      if (!revision || !publishedReview?.rules) throw new Error('Missing published policy data');
+      return { ...revision, rules: publishedReview.rules };
+    }));
+}
+
+const expenses = await makeExpenses({
+  storage, org, serialize, ramp: makeRampClient(),
+  getPolicyVersion: () => catalog.publishedVersion,
+  async getPolicies() {
+    const snapshot = catalog;
+    return { version: snapshot.publishedVersion, published: await publishedPolicies(snapshot) };
+  },
+});
+
+const receiptCollection = expenseDb.collection('expenses');
+const reimbursementReviews = makeReimbursementReviews(receiptCollection, expenses);
+const extractReceipt = makeReceiptExtractor({
+  apiKey: process.env.GEMINI_API_KEY,
+  model: process.env.GEMINI_MODEL?.trim() || undefined,
+});
+const handleExpense = makeExpenseRoutes(receiptCollection, () => expenseDb.command({ ping: 1 }), extractReceipt, reimbursementReviews);
+reimbursementReviews.start();
+
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-async function readBody(req) {
+async function readRaw(req) {
   if (!req.headers['content-type']?.startsWith('application/json')) {
     fail(415, 'Expected JSON.');
   }
@@ -112,9 +139,14 @@ async function readBody(req) {
     if (size > 64_000) fail(413, 'Request is too large.');
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readBody(req) {
+  const raw = await readRaw(req);
   let data;
   try {
-    data = JSON.parse(Buffer.concat(chunks));
+    data = JSON.parse(raw);
   } catch {
     fail(400, 'Invalid JSON.');
   }
@@ -208,13 +240,16 @@ function json(res, data, status = 200) {
 
 const assets = new Map(await Promise.all([
   ['/', './public/index.html', 'text/html'],
+  ['/settings', './public/settings.html', 'text/html'],
+  ['/settings.js', './public/settings.js', 'text/javascript'],
   ['/app.js', './public/app.js', 'text/javascript'],
   ['/style.css', './public/style.css', 'text/css'],
-  ['/navigation.css', './public/navigation.css', 'text/css'],
   ['/brand.svg', './public/brand.svg', 'image/svg+xml'],
   ['/sundae.svg', './public/sundae.svg', 'image/svg+xml'],
+  ['/navigation.css', './public/navigation.css', 'text/css'],
   ['/reimbursements/', './reimbusement-mock-server/frontend/index.html', 'text/html'],
   ['/reimbursements/app.js', './reimbusement-mock-server/frontend/app.js', 'text/javascript'],
+  ['/reimbursements/review.js', './reimbusement-mock-server/frontend/review.js', 'text/javascript'],
   ['/reimbursements/styles.css', './reimbusement-mock-server/frontend/styles.css', 'text/css'],
   ['/reimbursements/samples/forma-athletics.png', './reimbusement-mock-server/frontend/samples/forma-athletics.png', 'image/png'],
 ].map(async ([route, file, type]) => [route, { type, body: await readFile(new URL(file, import.meta.url)) }])));
@@ -226,11 +261,31 @@ const server = createServer(async (req, res) => {
   res.setHeader('Content-Security-Policy', contentSecurityPolicy);
   try {
     const { pathname: path, search } = new URL(req.url, 'http://localhost');
+    if (req.method === 'POST' && path === '/webhooks/ramp') {
+      if (!rampSecret) fail(503, 'Ramp webhook intake is not configured.');
+      const event = rampEvent(await readRaw(req), req.headers['x-ramp-signature'], rampSecret, process.env.RAMP_BUSINESS_ID);
+      if (!event) return json(res, { ignored: true });
+      if (event.challenge) {
+        await storage.write(challengeKey, { challenge: event.challenge, receivedAt: new Date().toISOString() });
+        return json(res, { received: true });
+      }
+      const result = await expenses.submitRamp(event);
+      return json(res, { id: result.expense.id, duplicate: result.duplicate }, 202);
+    }
+    if (req.method === 'GET' && path === '/healthz' && await handleExpense(req, res, path)) return;
+    if (adminHash && !timingSafeEqual(digest(req.headers.authorization || ''), adminHash)) {
+      res.setHeader('WWW-Authenticate', 'Basic realm="Baskin"');
+      fail(401, 'Admin sign-in required.');
+    }
     if (req.method === 'GET' && path === '/favicon.ico') {
       res.writeHead(204);
       return res.end();
     }
-    if (req.method === 'GET' && path === '/reimbursements') {
+    if (req.method === 'GET' && path === '/settings/') {
+      res.writeHead(308, { Location: '/settings' + search });
+      return res.end();
+    }
+    if (req.method === 'GET' && ['/reimbursements', '/expenses', '/expenses/'].includes(path)) {
       res.writeHead(308, { Location: '/reimbursements/' + search });
       return res.end();
     }
@@ -243,7 +298,59 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': type });
       return res.end(asset.body);
     }
+    if (path === '/api/settings/database') {
+      if (req.method !== 'DELETE') {
+        res.setHeader('Allow', 'DELETE');
+        fail(405, 'Use DELETE to wipe the database.');
+      }
+      const { host, origin } = req.headers;
+      if ((origin && origin !== 'http://' + host && origin !== 'https://' + host) ||
+          req.headers['sec-fetch-site'] === 'cross-site') fail(403, 'Open Settings on this app to wipe the database.');
+      const localHost = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(host ?? '');
+      const localPeer = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+      if (!adminHash && !(localHost && (localPeer || process.env.BASKIN_LOOPBACK_PREVIEW === 'true'))) {
+        fail(403, 'Admin sign-in is required to wipe the database remotely.');
+      }
+      const body = await readBody(req);
+      if (body.confirm !== 'wipe db' || Object.keys(body).length !== 1) fail(400, 'Confirm the database wipe in Settings.');
+      if (['admin', 'config', 'local'].includes(expenseDb.databaseName.toLowerCase())) fail(403, 'Cannot wipe a MongoDB system database.');
+      try {
+        await handleExpense.resetDatabase(() => expenseDb.dropDatabase());
+      } catch (error) {
+        console.error('MongoDB wipe failed', error.name);
+        fail(503, 'Could not confirm the database reset and indexes. Check the MongoDB connection and permissions.');
+      }
+      return json(res, { wiped: true });
+    }
     if (await handleExpense(req, res, path)) return;
+    if (path === '/api/integrations/ramp/verification' && req.method === 'GET') {
+      if (!adminHash) fail(404, 'Not found.');
+      const challenge = await storage.read(challengeKey);
+      if (!challenge) fail(404, 'No signed verification challenge has arrived.');
+      return json(res, challenge);
+    }
+    if (path === '/api/expense-context' && req.method === 'PUT') {
+      const data = await readBody(req);
+      return json(res, await expenses.saveCompany(data.records));
+    }
+    if (path === '/api/expense-reviews') {
+      if (req.method === 'GET') return json(res, { mode: storage.mode, expenses: expenses.list() });
+      if (req.method === 'POST') {
+        const result = await expenses.submitManual(await readBody(req), req.headers['idempotency-key']);
+        return json(res, result, 202);
+      }
+    }
+    const expenseRoute = path.match(/^\/api\/expense-reviews\/([a-f0-9]{32})(?:\/(decision|retry))?$/);
+    if (expenseRoute) {
+      const [, id, action] = expenseRoute;
+      if (!action && req.method === 'GET') {
+        const expense = expenses.get(id);
+        if (!expense) fail(404, 'Expense not found.');
+        return json(res, expense);
+      }
+      if (action === 'decision' && req.method === 'POST') return json(res, await expenses.decide(id, await readBody(req)));
+      if (action === 'retry' && req.method === 'POST') return json(res, await expenses.retry(id), 202);
+    }
     const base = '/api/policies';
     if (req.method === 'GET' && path === base) {
       return json(res, { mode: storage.mode, policies: Object.values(catalog.policies) });

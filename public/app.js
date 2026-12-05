@@ -40,8 +40,11 @@ function list() {
   $('policy-list').replaceChildren();
   $('archived').replaceChildren();
   $('archive-list').hidden = !policies.some((policy) => policy.archived);
-  if (!policies.some((policy) => !policy.archived)) {
-    $('policy-list').append(el('p', 'No policies yet.', 'muted'));
+  const activeCount = policies.filter((policy) => !policy.archived).length;
+  $('desk-count').textContent = activeCount + (activeCount === 1 ? ' active policy' : ' active policies');
+  if (!activeCount) {
+    $('policy-list').append($('library-empty').content.cloneNode(true));
+    if (policies.length) $('policy-list').querySelector('p').textContent = 'No active policies';
   }
   for (const policy of [...policies].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
     const row = $('policy-row').content.firstElementChild.cloneNode(true);
@@ -226,7 +229,8 @@ async function action(name, data, message) {
   try {
     const next = await api(path + suffix, method, { ...data, revisionId: current?.draftId });
     selected = name === 'archive' ? null : next;
-    renderEditor();
+    if (name === 'revalidate') renderReview();
+    else renderEditor();
     notice(message);
     await refreshList();
   } catch (error) {

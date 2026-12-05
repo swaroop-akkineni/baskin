@@ -5,11 +5,37 @@ services:
     init: true
     environment:
       HOST: 0.0.0.0
+      # Docker forwards the loopback-only published port from a bridge address.
+      BASKIN_LOOPBACK_PREVIEW: "true"
       PORT: 3000
       DATA_DIR: /app/.data
       MONGODB_URI: mongodb://mongo:27017
       GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
       GEMINI_MODEL: "${GEMINI_MODEL:-gemini-4-hydrogen}"
+      ARCHIL_API_KEY:
+      ARCHIL_REGION:
+      ARCHIL_DISK_ID:
+      MODEL_API_KEY:
+      OPENAI_API_KEY:
+      MODEL_BASE_URL:
+      MODEL_ID:
+      POLICY_AGENT_MAX_STEPS:
+      POLICY_ORG:
+      MONGODB_DATABASE:
+      EXPENSE_BUDGETS_JSON:
+      ADMIN_PASSWORD:
+      YOU_API_KEY:
+      FINANCE_CONTEXT_URL:
+      FINANCE_CONTEXT_TOKEN:
+      HR_CONTEXT_URL:
+      HR_CONTEXT_TOKEN:
+      RAMP_WEBHOOK_SECRET:
+      RAMP_BUSINESS_ID:
+      RAMP_CLIENT_ID:
+      RAMP_CLIENT_SECRET:
+      RAMP_ACCESS_TOKEN:
+      RAMP_API_BASE_URL:
+      RAMP_FETCH_RECEIPTS:
     ports:
       - "127.0.0.1:${PORT:-3000}:3000"
     volumes:

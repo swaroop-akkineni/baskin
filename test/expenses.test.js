@@ -4,12 +4,14 @@ import test from 'node:test';
 import { ObjectId } from 'mongodb';
 import sharp from 'sharp';
 import { makeExpenseRoutes } from '../expenses.js';
+import { makeExpenses } from '../expense-reviews.js';
+import { makeReimbursementReviews } from '../reimbursement-reviews.js';
 
 const pixels = { width: 12, height: 20, channels: 3, background: 'white' };
 const png = await sharp({ create: pixels }).png().toBuffer();
 const jpeg = await sharp({ create: pixels }).jpeg().toBuffer();
 
-async function fixture(t, extractReceipt) {
+async function fixture(t, extractReceipt, reviewEngine) {
   const documents = [];
   const collection = {
     insertOne: t.mock.fn(async (doc) => {
@@ -18,12 +20,20 @@ async function fixture(t, extractReceipt) {
       return { acknowledged: true, insertedId: doc._id };
     }),
     findOne: t.mock.fn(async (filter) => documents.find((doc) => doc._id.equals(filter._id)) ?? null),
+    updateOne: t.mock.fn(async (filter, update) => {
+      const doc = documents.find((doc) => doc._id.equals(filter._id) && doc.review_pending === filter.review_pending);
+      if (doc) Object.assign(doc, update.$set);
+    }),
     find: t.mock.fn((filter, options) => ({
       toArray: async () => documents.toSorted((a, b) => b.submitted_at - a.submitted_at).slice(0, options.limit),
+      async *[Symbol.asyncIterator]() {
+        for (const doc of documents) if (doc.review_pending === filter.review_pending) yield doc;
+      },
     })),
   };
   const ping = t.mock.fn(async () => {});
-  const route = makeExpenseRoutes(collection, ping, extractReceipt);
+  const reviews = reviewEngine && makeReimbursementReviews(collection, reviewEngine);
+  const route = makeExpenseRoutes(collection, ping, extractReceipt, reviews);
   const server = createServer(async (req, res) => {
     try {
       if (!await route(req, res, new URL(req.url, 'http://localhost').pathname)) {
@@ -49,7 +59,7 @@ async function fixture(t, extractReceipt) {
     upload('/api/expenses', { category: 'gym', ...fields }, bytes, type);
   const extract = (fields = {}, bytes = png, type = 'image/png') =>
     upload('/api/expenses/extract', fields, bytes, type);
-  return { base, get, submit, extract, collection, documents, ping };
+  return { base, get, submit, extract, collection, documents, ping, reviews };
 }
 
 async function assertError(response, status, code) {
@@ -57,6 +67,14 @@ async function assertError(response, status, code) {
   assert.equal(response.status, status, JSON.stringify(body));
   assert.equal(body.error.code, code);
   assert.ok(typeof body.error.message === 'string' && body.error.message.trim());
+}
+
+function isolateLocalReview(t) {
+  for (const key of ['EXPENSE_BUDGETS_JSON', 'FINANCE_CONTEXT_URL', 'HR_CONTEXT_URL']) {
+    const previous = process.env[key];
+    delete process.env[key];
+    t.after(() => { if (previous !== undefined) process.env[key] = previous; });
+  }
 }
 
 test('a receipt without an amount is stored verbatim and can be retrieved by ID', async (t) => {
@@ -132,6 +150,8 @@ test('invalid reviewed receipt fields are rejected before inserting the expense'
     ['merchant', ['Merchant A', 'Merchant B']],
     ['purchaser', new Blob(['Not a field value'])],
     ['merchant_address', 'x'.repeat(321)],
+    ['receipt_text', 'x'.repeat(4001)],
+    ['receipt_text', ['first', 'second']],
   ]) {
     await assertError(await submit({ [field]: value }), 400, 'invalid_' + field);
   }
@@ -277,4 +297,96 @@ test('database errors produce a recoverable error without exposing connection de
     await assertError(response.clone(), 503, 'database_unavailable');
     assert.doesNotMatch(await response.text(), /internal database connection details/);
   }
+});
+
+test('a saved reimbursement reaches the review agent once across handoff failures and recovery', async (t) => {
+  isolateLocalReview(t);
+  const state = new Map();
+  let writes = Promise.resolve();
+  const getPolicies = t.mock.fn(async () => ({
+    version: 1, published: [{ id: 'gym-policy', title: 'Gym membership', rules: [{
+      category: 'gym', audience: 'All employees', effect: 'allow', evidence: 'receipt',
+      capCents: 1500, currency: 'USD', budgetBucket: null, quote: 'Gym memberships up to $15 with a receipt.',
+    }] }],
+  }));
+  const storage = { mode: 'local', read: async (key) => state.get(key),
+    write: t.mock.fn(async (key, value) => state.set(key, structuredClone(value))) };
+  const engine = () => makeExpenses({ storage, org: 'test', getPolicies, getPolicyVersion: () => 1,
+    serialize(task) {
+      const result = writes.then(task);
+      writes = result.catch(() => {});
+      return result;
+    } });
+  let reviewer = await engine();
+  const { submit, get, collection, documents, extract } = await fixture(t, async () => ({}), reviewer);
+  assert.equal((await extract()).status, 200);
+  collection.insertOne.mock.mockImplementationOnce(async () => { throw new Error('Mongo unavailable'); });
+  await assertError(await submit(), 503, 'database_unavailable');
+  assert.equal(reviewer.list().length, 0);
+  storage.write.mock.mockImplementationOnce(async () => { throw new Error('Policy store unavailable'); });
+  const created = await submit({ amount_cents: '2000', merchant: 'Studio', receipt_text: '  Monthly membership $20  ',
+    purchaser: 'Unverified name', purchase_date: '2026-12-05' });
+  assert.equal(created.status, 201);
+  const location = created.headers.get('location');
+  const receipt = await created.json();
+  assert.deepEqual(receipt.review, { status: 'queued' });
+  assert.equal(receipt.receipt_text, 'Monthly membership $20');
+  const [doc] = documents;
+  assert.equal(doc.review_pending, true);
+  const legacy = { ...doc, _id: new ObjectId() };
+  delete legacy.review_pending;
+  documents.push(legacy);
+
+  const bridge = makeReimbursementReviews(collection, reviewer);
+  collection.updateOne.mock.mockImplementationOnce(async () => { throw new Error('Mongo acknowledgment unavailable'); });
+  await bridge.recover();
+  assert.equal(doc.review_pending, true);
+  await bridge.recover();
+  assert.equal(doc.review_pending, false);
+  await t.waitFor(() => reviewer.list()[0].status === 'approved');
+  assert.equal(reviewer.list().length, 1);
+  const [entry] = reviewer.list();
+  assert.deepEqual(entry.source, { kind: 'reimbursement', resourceId: receipt.id });
+  assert.deepEqual(entry.expense, { merchant: 'Studio', amountMinor: 2000, currency: 'USD', categoryHint: 'gym',
+    receiptText: 'Monthly membership $20', purchaseDate: '2026-12-05', memo: '', department: '', employeeReference: '' });
+  assert.equal(getPolicies.mock.callCount(), 1);
+  const expected = { id: entry.id, status: 'approved', approvedMinor: 1500, reason: entry.report.reason };
+  assert.deepEqual((await (await get(location)).json()).review, expected);
+  const list = (await (await get()).json()).expenses;
+  assert.deepEqual(list.find((item) => item.id === receipt.id).review, expected);
+  assert.ok(!Object.hasOwn(list.find((item) => item.id !== receipt.id), 'review'));
+  // Simulate a restart with a pending acknowledgment. The recorded decision and budget debit survive replay.
+  reviewer = await engine();
+  doc.review_pending = true;
+  await makeReimbursementReviews(collection, reviewer).recover();
+  assert.deepEqual(reviewer.list(), [entry]);
+  assert.equal(getPolicies.mock.callCount(), 1);
+});
+
+test('an exhausted budget explains a decline even when policy would allow the expense', () => {
+  const bridge = makeReimbursementReviews(null, { getReimbursement: () => ({
+    id: 'review', status: 'declined', approvedMinor: 0, budgetRemainingMinor: 0,
+    report: { decision: 'approve', reason: 'Gym memberships qualify.' },
+  }) });
+  const review = bridge.summary({ _id: new ObjectId(), review_pending: false });
+  assert.equal(review.status, 'declined');
+  assert.match(review.reason, /no budget was available/);
+});
+
+test('an amountless receipt enters human review and reimbursement history reflects resolution', async (t) => {
+  isolateLocalReview(t);
+  const reviewer = await makeExpenses({ storage: { mode: 'local', read: async () => null, write: async () => {} },
+    org: 'test', serialize: (task) => task(), getPolicies: t.mock.fn(), getPolicyVersion: () => 1 });
+  const { get, submit } = await fixture(t, null, reviewer);
+  const response = await submit();
+  assert.equal(response.status, 201);
+  const receipt = await response.json();
+  await t.waitFor(() => reviewer.get(receipt.review.id)?.status === 'needs_review');
+  const entry = reviewer.get(receipt.review.id);
+  assert.equal(entry.expense.receiptText, '');
+  assert.equal(entry.expense.amountMinor, null);
+  await reviewer.decide(entry.id, { decision: 'decline', note: 'Amount missing from the request.' });
+  const result = await (await get(response.headers.get('location'))).json();
+  assert.equal(result.status, 'submitted');
+  assert.deepEqual(result.review, { id: entry.id, status: 'declined', reason: 'Amount missing from the request.' });
 });

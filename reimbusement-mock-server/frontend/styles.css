@@ -2,6 +2,7 @@
 [hidden] { display: none !important; }
 body { margin: 0; }
 button, input { font: inherit; }
+textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: wait; opacity: .65; }
 :focus-visible, .choice:has(:focus-visible) {
@@ -192,7 +193,7 @@ button:disabled { cursor: wait; opacity: .65; }
   font-weight: 650;
 }
 
-.receipt-input > input {
+.receipt-input > input, .receipt-input textarea {
   display: block;
   width: 100%;
   min-width: 0;
@@ -205,7 +206,9 @@ button:disabled { cursor: wait; opacity: .65; }
   font-size: 16px;
 }
 
-.receipt-input > input:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
+.receipt-input textarea { height: auto; padding-block: 9px; resize: vertical; }
+.receipt-input small { display: block; margin-top: 5px; color: var(--muted); }
+.receipt-input :is(input, textarea):focus-visible { outline: 2px solid var(--cobalt); outline-offset: 2px; }
 
 .amount-control {
   display: flex;
@@ -559,6 +562,22 @@ legend { padding: 0; margin-bottom: 11px; }
   background: #f5eee2;
 }
 
+.expense-status[data-state="approved"] { color: #25553b; background: #e4f3e9; }
+.expense-status[data-state="declined"] { color: #862d27; background: #fff1ed; }
+.expense-status[data-state="needs_review"] { color: #6f4d24; background: #faf2e5; }
+.review-detail { display: block; margin-top: 5px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.review-link { display: block; }
+.review-panel { scroll-margin-top: 24px; overflow-wrap: anywhere; }
+.review-panel > .text-button { display: inline-block; margin-bottom: 12px; }
+#review-message { color: var(--muted); font-size: 14px; }
+#review-message:empty { display: none; }
+.review-panel .expense-summary, .review-panel .tags { display: flex; flex-wrap: wrap; gap: 12px; }
+.expense-summary strong { display: block; color: var(--ink); }
+.review-panel .pre { white-space: pre-wrap; }
+.review-panel blockquote { border-left: 3px solid var(--blush); margin-inline: 0; padding-left: 12px; }
+.review-panel .receipt-input fieldset { margin: 0; }
+.review-panel .confirmation-actions, .review-panel details { margin-top: 12px; }
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -592,7 +611,7 @@ legend { padding: 0; margin-bottom: 11px; }
   .history-table th[scope="row"] { width: auto; }
   .history-table .expense-amount { width: 20%; padding-right: 9px; }
   .history-table th:nth-child(3) { width: 25%; }
-  .expense-status { padding-inline: 5px; }
+  .expense-status { padding-inline: 5px; white-space: normal; }
 }
 
 @media (max-width: 410px) {

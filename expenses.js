@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ObjectId } from 'mongodb';
 import sharp from 'sharp';
 
@@ -14,6 +15,7 @@ const reviewedFields = {
   merchant_address: { label: 'Merchant address', maxLength: 320 },
   purchase_date: { label: 'Purchase date' },
   posted_date: { label: 'Posted date' },
+  receipt_text: { label: 'Receipt line items', maxLength: 4000 },
 };
 
 class ExpenseError extends Error {
@@ -154,7 +156,7 @@ async function extractDetails(extractReceipt, receipt) {
   }
 }
 
-function metadata(expense) {
+function metadata(expense, reviews) {
   const { _id, category, status, submitted_at, amount_cents, currency, receipt } = expense;
   const reviewed = {};
   for (const field of Object.keys(reviewedFields)) {
@@ -167,6 +169,7 @@ function metadata(expense) {
     submitted_at: submitted_at.toISOString(),
     ...(amount_cents === undefined ? {} : { amount_cents, currency }),
     ...reviewed,
+    review: reviews?.summary(expense),
     receipt: { content_type: receipt.content_type, size_bytes: receipt.size_bytes },
   };
 }
@@ -185,8 +188,49 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-export function makeExpenseRoutes(collection, ping, extractReceipt = null) {
-  return async (req, res, path) => {
+export function makeExpenseRoutes(collection, ping, extractReceipt = null, reviews = null) {
+  let submissionIndex;
+  let resetting;
+  const activeSubmissions = new Set();
+  function ensureSubmissionIndex() {
+    // Legacy submissions omit the key, so only keyed submissions must be unique.
+    return submissionIndex ??= collection.createIndex({ submission_key: 1 }, { unique: true, sparse: true })
+      .catch((error) => { submissionIndex = undefined; throw error; });
+  }
+
+  async function withSubmission(work) {
+    if (resetting) fail(503, 'database_resetting', 'The database is being reset. Retry your submission shortly.');
+    const pending = work();
+    activeSubmissions.add(pending);
+    try { return await pending; } finally { activeSubmissions.delete(pending); }
+  }
+
+  function resetDatabase(drop) {
+    return resetting ??= (async () => {
+      await Promise.allSettled(activeSubmissions);
+      submissionIndex = undefined;
+      await drop();
+      await ensureSubmissionIndex();
+      await reviews?.rebuildIndexes();
+    })().finally(() => { resetting = undefined; });
+  }
+
+  async function insertExpense(expense, key) {
+    return database(async () => {
+      if (key) await ensureSubmissionIndex();
+      try {
+        await collection.insertOne(expense);
+        return expense;
+      } catch (error) {
+        if (!key || error.code !== 11000) throw error;
+        const saved = await collection.findOne({ submission_key: key }, { projection: metadataFields });
+        if (!saved) throw error;
+        return saved;
+      }
+    });
+  }
+
+  async function handleExpense(req, res, path) {
     const match = /^\/api\/expenses\/([^/]+)$/.exec(path);
     const health = req.method === 'GET' && path === '/healthz';
     const extraction = path === base + '/extract' && ['GET', 'POST'].includes(req.method);
@@ -214,6 +258,10 @@ export function makeExpenseRoutes(collection, ping, extractReceipt = null) {
           json(res, 200, { details: await extractDetails(extractReceipt, receipt) });
         }
       } else if (create) {
+        const key = req.headers['idempotency-key'];
+        if (key !== undefined && (typeof key !== 'string' || !/^[\w-]{1,128}$/.test(key))) {
+          fail(400, 'invalid_idempotency_key', 'Use an idempotency key of 1 to 128 letters, digits, hyphens, or underscores.');
+        }
         const form = await readForm(req);
         const category = form.getAll('category');
         if (category.length !== 1 || !categories.has(category[0])) {
@@ -222,25 +270,37 @@ export function makeExpenseRoutes(collection, ping, extractReceipt = null) {
         const amount = expenseAmount(form);
         const reviewed = readReviewedDetails(form);
         const receipt = await readReceipt(form);
+        const fields = { category: category[0], ...amount, ...reviewed };
         const expense = {
           _id: new ObjectId(),
-          category: category[0],
+          ...fields,
           status: 'submitted',
           submitted_at: new Date(),
-          ...amount,
-          ...reviewed,
+          ...(key && {
+            submission_key: key,
+            submission_digest: createHash('sha256').update(JSON.stringify(fields)).update(receipt.data).digest('hex'),
+          }),
+          ...(reviews && { review_pending: true }),
           receipt,
         };
-        await database(() => collection.insertOne(expense));
-        res.setHeader('Location', base + '/' + expense._id.toHexString());
-        json(res, 201, metadata(expense));
+        const saved = await withSubmission(async () => {
+          const saved = await insertExpense(expense, key);
+          if (key && saved.submission_digest !== expense.submission_digest) {
+            fail(409, 'idempotency_conflict', 'This submission was already saved with different details. Check your expense history.');
+          }
+          if (saved === expense && reviews) await reviews.deliver(expense);
+          return saved;
+        });
+        const created = saved === expense;
+        res.setHeader('Location', base + '/' + saved._id.toHexString());
+        json(res, created ? 201 : 200, metadata(saved, reviews));
       } else if (list) {
         const expenses = await database(() => collection.find({}, {
           projection: metadataFields,
           sort: { submitted_at: -1, _id: -1 },
           limit: 50,
         }).toArray());
-        json(res, 200, { expenses: expenses.map(metadata) });
+        json(res, 200, { expenses: expenses.map((expense) => metadata(expense, reviews)) });
       } else {
         const id = match[1];
         if (!/^[a-f0-9]{24}$/i.test(id)) {
@@ -250,7 +310,7 @@ export function makeExpenseRoutes(collection, ping, extractReceipt = null) {
           { _id: new ObjectId(id) }, { projection: metadataFields },
         ));
         if (!expense) fail(404, 'expense_not_found', 'No expense was found with that ID.');
-        json(res, 200, metadata(expense));
+        json(res, 200, metadata(expense, reviews));
       }
     } catch (error) {
       if (!(error instanceof ExpenseError)) throw error;
@@ -258,5 +318,6 @@ export function makeExpenseRoutes(collection, ping, extractReceipt = null) {
       json(res, error.status, { error: { code: error.code, message: error.message } });
     }
     return true;
-  };
+  }
+  return Object.assign(handleExpense, { resetDatabase });
 }

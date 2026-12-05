@@ -8,6 +8,7 @@ export const scopeSchema = z.object({
 
 const ruleSchema = scopeSchema.extend({
   evidence: z.string(),
+  requiresReceipt: z.boolean().nullable(),
   capCents: z.number().int().nonnegative().nullable(),
   currency: z.string().nullable(),
   budgetBucket: z.string().nullable(),

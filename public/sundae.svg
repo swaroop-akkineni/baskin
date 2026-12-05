@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 570 330" width="570" height="330" role="img" aria-labelledby="title">
+  <title id="title">A cherry-topped strawberry and vanilla sundae with a policy receipt tucked into a blue striped dessert cup.</title>
+  <defs>
+    <pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-18)">
+      <circle cx="2" cy="2" r=".95" fill="#622c43"/>
+    </pattern>
+    <pattern id="paper" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(20)">
+      <circle cx="2" cy="2" r="1.1" fill="#e972a6"/>
+    </pattern>
+    <path id="glass" d="M164 168C177 202 215 233 256 242C278 247 299 248 320 242C357 231 386 206 413 168Q292 188 164 168Z"/>
+    <clipPath id="glass-clip"><use href="#glass"/></clipPath>
+    <path id="vanilla" d="M252 125C247 114 251 105 258 97C257 87 263 81 270 77C273 63 286 55 299 55C308 46 323 47 332 52C345 49 358 55 363 63C376 65 383 77 383 87C394 94 395 106 391 117C405 126 405 141 395 148C396 164 382 170 371 167C361 175 352 173 344 170C324 180 285 171 272 160C259 158 254 147 256 139C250 135 248 130 252 125Z"/>
+    <path id="berry" d="M171 161C168 152 171 145 177 139C173 130 177 119 185 114C185 104 192 96 202 92C207 80 219 77 230 77C242 67 256 69 265 74C281 72 291 80 296 90C311 94 318 107 316 119C325 125 327 136 324 144C334 156 329 167 317 174C309 184 285 183 272 176C254 184 234 179 225 177C207 185 191 180 186 174C174 178 166 169 171 161Z"/>
+    <clipPath id="vanilla-clip"><use href="#vanilla"/></clipPath>
+    <clipPath id="berry-clip"><use href="#berry"/></clipPath>
+    <path id="star" d="M0-15C1-5 5-1 14 0C5 1 1 5 0 15C-1 5-5 1-14 0C-5-1-1-5 0-15Z"/>
+  </defs>
+  <!-- The screen-printed pink shape behind the illustration. -->
+  <path d="M110 88L454 42L480 178L459 185L468 246L131 283L126 263L106 264L91 121L113 117Z" fill="#ffb8d0"/>
+  <path d="M91 121L113 117L110 88L166 80C153 124 145 153 98 187ZM458 194L468 246L366 257C414 245 440 218 458 194Z" fill="#ffcedd"/>
+  <path d="M128 222C143 244 162 258 185 271L131 278ZM418 48L454 42L461 79C452 62 441 58 418 48Z" fill="url(#paper)" opacity=".6"/>
+  <g fill="none" stroke="#382331" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke-width="2.9">
+      <use href="#star" transform="translate(102 152) rotate(13) scale(1.03)" fill="#fff8ec"/>
+      <use href="#star" transform="translate(451 92) rotate(-8) scale(.8)" fill="#fff8ec"/>
+      <use href="#star" transform="translate(414 260) rotate(8) scale(.6)" fill="#fff8ec"/>
+      <path d="M132 62l-7-10m19 5-1-10m-20 26-9-3"/>
+      <path d="M496 185l9-6m-6 15 9-1"/>
+    </g>
+    <g stroke-width="3.4">
+      <path d="M185 53l6-4m208 237 5 3" stroke="#1b57b1"/>
+      <path d="M91 211l5 2m328-171 4-6" stroke="#d53c80"/>
+    </g>
+    <circle cx="129" cy="194" r="2.5" fill="#382331" stroke="none"/>
+    <circle cx="473" cy="128" r="2.6" fill="#382331" stroke="none"/>
+    <circle cx="155" cy="39" r="2" fill="#382331" stroke="none"/>
+  </g>
+  <ellipse cx="301" cy="298" rx="93" ry="6" fill="#352536" opacity=".09"/>
+  <g transform="rotate(-8 84 276)">
+    <text x="9" y="286" fill="#382b3b" font-family="'Bradley Hand','Segoe Print',Georgia,serif" font-size="20" font-style="italic">House special</text>
+    <path d="M79 262c12-7 24-18 18-26-6-7-13 3-6 9 8 7 29 0 41-19m-11 6 12-8-2 13" fill="none" stroke="#382b3b" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.3"/>
+  </g>
+  <g transform="rotate(-6 285 174)" stroke="#372638" stroke-width="2.9" stroke-linejoin="round" stroke-linecap="round">
+    <!-- A little till receipt, tucked behind the scoops. -->
+    <g transform="translate(368 36) rotate(18)">
+      <path d="M3 4L12 8L18 4L25 8L32 4L39 8L46 4L53 8L60 4L68 8L74 4V99L3 101Z" fill="#372638" stroke="none" opacity=".17"/>
+      <path d="M0 0L8 4L15 0L22 4L29 0L36 4L43 0L50 4L57 0L64 4L71 0V96H0Z" fill="#fffaf0" stroke-width="2.3"/>
+      <g fill="#282236" stroke="none">
+        <text x="35.5" y="23" text-anchor="middle" font-family="ui-monospace,'Courier New',monospace" font-weight="bold" font-size="14" letter-spacing="1">POLICY</text>
+        <path d="M9 31h53v1.6H9zM9 39h24v2H9zm40 0h13v2H49zM9 45h18v2H9zm37 0h16v2H46zM9 51h23v2H9zm43 0h10v2H52z" opacity=".68"/>
+      </g>
+      <path d="M10 58h51" stroke-width="1.3" stroke-dasharray="2 3"/>
+    </g>
+    <!-- Stem, foot, and the dark interior of the glass. -->
+    <path d="M273 233C275 246 276 259 270 270C266 276 250 277 241 283C230 290 245 296 282 298C317 301 347 297 346 289C345 281 323 278 313 273C303 268 301 249 305 237Z" fill="#2459ba"/>
+    <path d="M286 244C289 258 286 266 280 275L261 283Q262 286 275 286C297 281 302 272 299 259L297 244Z" fill="#b0cfff" stroke="none"/>
+    <path d="M242 284C250 290 306 297 340 288" fill="none" stroke="#172c65" stroke-width="2"/>
+    <path d="M251 283q10 3 24 4" fill="none" stroke="#fff9e9" stroke-width="2.4"/>
+    <path d="M161 161C168 151 229 147 287 149C348 149 405 155 417 164C424 174 387 182 285 183C207 182 154 174 161 161Z" fill="#5a79b5"/>
+    <!-- Vanilla, with offset ink and a warm halftone shadow. -->
+    <use href="#vanilla" fill="#ffe6ac"/>
+    <g clip-path="url(#vanilla-clip)" stroke="none">
+      <path d="M265 82C281 73 284 65 300 66C309 57 323 56 333 60C345 57 356 65 364 72C351 52 342 44 323 42L272 49Z" fill="#fff8d7"/>
+      <path d="M258 119C266 138 288 141 306 127C295 145 272 148 259 138ZM302 149C320 157 336 151 345 140C343 152 339 158 330 162C351 162 365 150 375 137C378 148 368 160 362 164C385 156 389 146 393 135L408 141L405 179L271 181Z" fill="#eab97b"/>
+      <path d="M328 161C358 161 376 148 392 127L412 137L410 180L311 180Z" fill="url(#dots)" opacity=".53"/>
+    </g>
+    <g fill="none" stroke-width="1.6" stroke="#9c6b55">
+      <path d="M270 94q2-10 11-14m23-16q10-6 18-3m23 5q9 2 12 9m-25 4q9-3 15 2m31 18q9 8 5 17m-16 6q-2 8-8 10m-12-36q6-2 12 3"/>
+    </g>
+    <!-- Strawberry, with a broad raspberry swirl and scooped edges. -->
+    <use href="#berry" fill="#fc92b9"/>
+    <g clip-path="url(#berry-clip)" stroke="none">
+      <path d="M180 126C190 117 199 118 206 108C219 87 241 81 266 85C243 83 233 91 222 101C240 97 251 99 256 100C227 98 218 112 207 120C197 127 187 123 180 135Z" fill="#ffd5e2"/>
+      <path d="M171 151C185 144 199 150 216 142C203 155 192 150 185 155C201 156 210 164 229 154C220 165 205 166 200 165C215 175 233 162 244 166C259 170 275 167 282 156C281 163 279 168 273 172C293 170 296 152 313 151C320 150 326 146 328 138L345 164L324 191L156 185Z" fill="#e25c97"/>
+      <path d="M250 114C270 104 285 108 297 96C290 113 269 114 256 122C247 128 244 132 237 134C242 129 244 120 250 114Z" fill="#df619a"/>
+      <path d="M235 173C255 176 273 173 285 167C304 166 307 156 322 154C335 153 337 148 337 148L333 194L222 187Z" fill="url(#dots)" opacity=".62"/>
+    </g>
+    <g fill="none" stroke-width="1.55" stroke="#963b67">
+      <path d="M177 140q2-6 8-8m14-18q2-6 7-9m16-15q5-6 12-7m40-3q11 3 13 10m27 35q5 6 2 12m-11 12q-6 1-11 6m-74-15q7-2 11-7m-46 32q7 3 12 2"/>
+    </g>
+    <g fill="#aa4775" stroke="none">
+      <ellipse cx="204" cy="132" rx="2.6" ry="1.65" transform="rotate(-32 204 132)"/>
+      <ellipse cx="271" cy="95" rx="2.7" ry="1.5" transform="rotate(28 271 95)"/>
+      <ellipse cx="258" cy="144" rx="2.8" ry="1.6" transform="rotate(-23 258 144)"/>
+      <circle cx="265" cy="141" r="1.1"/><circle cx="213" cy="130" r=".9"/>
+    </g>
+    <!-- Maraschino cherry and its curling stem. -->
+    <path d="M289 49C280 38 270 42 268 51C266 65 280 75 291 73C304 72 312 60 309 51C306 42 297 43 289 49Z" fill="#e64769"/>
+    <path d="M272 54q1-7 7-7" fill="none" stroke="#fff6d4" stroke-width="3.2"/>
+    <path d="M281 66q12 8 22-5" fill="none" stroke="#b72853" stroke-width="2.2"/>
+    <path d="M289 49C295 37 291 18 279 12C274 10 273 7 276 6C295 11 302 27 296 45" fill="#483143" stroke-width="1.7"/>
+    <path d="M284 49q5 4 10-1" fill="none" stroke-width="1.5"/>
+    <!-- Cobalt fluting follows the curvature of the bowl. -->
+    <use href="#glass" fill="#1856af"/>
+    <g clip-path="url(#glass-clip)" stroke="none">
+      <path d="M174 166C183 190 204 216 235 232C210 211 202 185 197 166ZM220 165C224 195 240 228 260 242C248 220 245 185 246 165ZM270 165C268 199 274 233 283 248C284 221 288 192 292 165ZM321 166C318 203 308 233 298 248C316 236 339 204 349 166ZM378 167C366 198 347 224 321 243C365 225 395 194 407 168Z" fill="#a7c9fd"/>
+      <path d="M180 171C187 188 198 207 216 220M232 172C234 189 239 211 246 223M282 173q-3 26-2 47M337 173c-4 16-8 28-13 37M394 173q-9 17-24 34" fill="none" stroke="#eff5ff" stroke-width="2.8"/>
+      <path d="M162 169Q284 199 418 170L423 163L159 158Z" fill="#233b77" opacity=".7"/>
+      <path d="M179 205C222 239 287 254 341 231L362 225L346 248L249 264Z" fill="#17386e" opacity=".25"/>
+    </g>
+    <use href="#glass" fill="none"/>
+    <path d="M161 161C184 171 225 175 285 176C354 179 397 173 417 164C419 167 418 171 414 174C393 185 339 190 284 186C222 185 182 179 162 170C159 168 159 163 161 161Z" fill="#77a5ef"/>
+    <path d="M173 168c23 7 52 10 75 12m47 2q42 1 63-1" stroke="#f9f7ed" stroke-width="2" fill="none"/>
+  </g>
+  <!-- Numbered sticker, loosely offset like a printed label. -->
+  <g transform="translate(450 218) rotate(12)">
+    <defs><path id="seal" d="M0-36L7-32L14-34L19-28L26-27L28-20L35-16L33-8L38-1L34 6L35 13L29 18L27 26L19 28L14 35L6 33L0 37L-7 33L-14 35L-19 29L-27 27L-29 20L-35 15L-33 7L-37 0L-33-7L-35-14L-29-19L-27-27L-20-28L-15-34L-7-32Z"/></defs>
+    <use href="#seal" transform="translate(2.6 3.2)" fill="#342c43" stroke="#342c43" stroke-width="2"/>
+    <use href="#seal" fill="#ffdb79" stroke="#382b3b" stroke-width="2"/>
+    <circle r="26.5" fill="none" stroke="#675035" stroke-width="1" stroke-dasharray="1.5 2"/>
+    <text x="-1.5" y="12.5" text-anchor="middle" font-size="38" font-family="Georgia,serif" font-style="italic" font-weight="bold" letter-spacing="-4" fill="#302739">31</text>
+  </g>
+</svg>

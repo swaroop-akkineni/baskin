@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Baskin · Policies</title>
+  <meta name="theme-color" content="#fff9f2">
+  <title>Baskin · Policy Studio</title>
+  <link rel="icon" type="image/svg+xml" href="/brand.svg">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/navigation.css">
   <script type="module" src="/app.js"></script>
@@ -11,33 +13,50 @@
 <body>
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="/"><span class="site-mark" aria-hidden="true">B</span>Baskin</a>
+      <a class="site-brand" href="/"><img src="/brand.svg" alt="" width="36" height="36"><span>Baskin<span class="brand-dot">.</span></span></a>
       <nav class="site-nav" aria-label="Main navigation">
         <a href="/" aria-current="page">Policies</a>
         <a href="/reimbursements/">Reimbursements</a>
       </nav>
       <span id="mode" class="site-mode"></span>
+      <a class="site-settings" href="/settings">Settings</a>
     </div>
   </header>
   <main>
-    <div class="page-heading"><h1>Expense policies</h1><button id="new-policy" class="primary" type="button"><span aria-hidden="true">＋</span> New policy</button></div>
+    <section class="studio-hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="edition-dot"></span>Baskin finance studio <span class="eyebrow-rule"></span> No. 01</p>
+        <h1 id="hero-title">Expense policies,<br><em>by the scoop.</em></h1>
+        <p class="hero-description">Draft spending rules, check for conflicts, and publish policies your team can follow.</p>
+        <div class="hero-actions">
+          <button id="new-policy" class="hero-primary" type="button">New policy <span aria-hidden="true">↗</span></button>
+          <a class="hero-link" href="#library-heading">Browse library <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+      <div class="hero-art" aria-hidden="true"><img src="/sundae.svg" alt="" width="570" height="330"></div>
+    </section>
+
+    <div class="desk-heading">
+      <div><p class="kicker">The workspace</p><h2>Policy desk</h2></div>
+      <span class="desk-count" id="desk-count"></span>
+    </div>
     <p id="notice" role="status" hidden></p>
     <div class="workspace">
       <aside class="panel library" aria-labelledby="library-heading">
-        <h2 id="library-heading">Policy library</h2>
+        <div class="section-heading"><span class="panel-number" aria-hidden="true">01</span><h2 id="library-heading" tabindex="-1">Policy library</h2></div>
         <div id="policy-list"></div>
         <details id="archive-list" hidden><summary>Archived policies</summary><div id="archived"></div></details>
       </aside>
       <div class="content">
         <section class="panel editor" aria-labelledby="editor-heading">
-          <div class="section-heading"><h2 id="editor-heading">New policy</h2><span id="status" class="pill" hidden></span></div>
+          <div class="section-heading"><span class="panel-number" aria-hidden="true">02</span><h2 id="editor-heading">New policy</h2><span id="status" class="pill" hidden></span></div>
           <form id="editor">
             <label for="title">Policy name</label>
             <input id="title" name="title" maxlength="120" placeholder="Client dinners" required>
             <label for="policy-text">Policy text</label>
-            <textarea id="policy-text" name="text" maxlength="10000" rows="7" placeholder="Client dinners are reimbursable up to $100, excluding alcohol." required></textarea>
+            <textarea id="policy-text" name="text" maxlength="10000" rows="5" placeholder="Client dinners are reimbursable up to $100, excluding alcohol." required></textarea>
             <div class="editor-actions">
-              <button id="save" class="primary" type="submit">Save &amp; validate</button>
+              <button id="save" class="primary" type="submit">Save &amp; validate <span aria-hidden="true">→</span></button>
               <button id="archive" class="quiet" type="button" hidden>Archive policy</button>
             </div>
           </form>
@@ -46,12 +65,25 @@
           <details id="history" hidden><summary>Revision history</summary><div id="history-content"></div></details>
         </section>
         <section class="panel review" aria-labelledby="review-heading">
-          <div class="section-heading"><h2 id="review-heading">Validation</h2><span id="review-status" class="pill" hidden></span></div>
+          <div class="section-heading"><span class="panel-number" aria-hidden="true">03</span><h2 id="review-heading">Validation</h2><span id="review-status" class="pill" hidden></span></div>
           <div id="review-content"><p class="muted">Save a draft to check it against published policies.</p></div>
         </section>
       </div>
     </div>
   </main>
+  <template id="library-empty">
+    <div class="library-empty">
+      <svg width="55" height="44" viewBox="0 0 55 44" aria-hidden="true" fill="none" stroke-linejoin="round">
+        <g transform="rotate(-6 25 25)" stroke="#253458" stroke-width="1.6">
+          <path fill="#9bb7ec" d="M6 12q0-3 3-3h10l5 5h20q3 0 3 3v18q0 3-3 3H9q-3 0-3-3z"/>
+          <path fill="#fff9f2" d="M12 13h25v17H12z" transform="rotate(9 25 24)"/>
+          <path fill="#ffb4ce" d="M9 21h37q3 0 2.3 3L45 37H8L6 24q-.4-3 3-3Z"/>
+        </g>
+        <path stroke="#253458" stroke-width="1.6" stroke-linecap="round" d="m39 7 2-4m3 7 4-2"/>
+      </svg>
+      <p>No policies yet</p><small>Your saved policies will appear here.</small>
+    </div>
+  </template>
   <template id="policy-row"><button class="policy-row" type="button"><span class="policy-title"></span><span class="pill"></span></button></template>
 </body>
 </html>

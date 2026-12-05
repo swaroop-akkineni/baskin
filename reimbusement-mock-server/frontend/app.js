@@ -1,3 +1,5 @@
+import { startReviewPanel } from './review.js';
+
 const byId = (id) => document.getElementById(id);
 
 const form = byId('expense-form');
@@ -23,9 +25,9 @@ const receiptFields = byId('receipt-fields');
 const detailInputs = {
   merchant: byId('merchant'),
   purchase_date: byId('purchase-date'),
-  posted_date: byId('posted-date'),
   purchaser: byId('purchaser'),
   merchant_address: byId('merchant-address'),
+  receipt_text: byId('receipt-text'),
 };
 const categories = byId('categories');
 const submitButton = byId('submit-expense');
@@ -49,6 +51,7 @@ const expensesLegacyNote = byId('expenses-legacy-note');
 const retryExpenses = byId('retry-expenses');
 const defaultSubmitLabel = submitLabel.textContent;
 const categoryLabels = { wellness: 'Wellness', gym: 'Gym', education: 'Education' };
+const reviewLabels = { queued: 'Reviewing', needs_review: 'Needs human review', approved: 'Approved', declined: 'Declined' };
 const expensesUrl = '/api/expenses';
 const extractionUrl = expensesUrl + '/extract';
 const maxSavedExpenses = 50;
@@ -71,11 +74,13 @@ const lastEdits = new Map();
 const autofilled = new Set();
 let isChecking = false;
 let isSubmitting = false;
+let submissionKey;
 let errorField = null;
 let savedExpenses = [];
 let historyRequest = 0;
 let historyLoading = false;
 let historyError = '';
+let reviewTimer;
 const demoExpenses = loadDemoExpenses();
 
 function validCents(cents) {
@@ -110,7 +115,8 @@ function readExpense(record, demo = false) {
   const amount = record.currency === currency && validCents(amount_cents) ? amount_cents : null;
   if (!demo && amount_cents !== undefined && amount === null) return null;
   const merchant = typeof record.merchant === 'string' ? record.merchant.trim() : '';
-  return { id, category, status, submitted_at, amount_cents: amount, merchant, demo };
+  const review = !demo && record.review && Object.hasOwn(reviewLabels, record.review.status) ? record.review : null;
+  return { id, category, status, submitted_at, amount_cents: amount, merchant, demo, review };
 }
 
 function loadDemoExpenses() {
@@ -124,6 +130,38 @@ function loadDemoExpenses() {
 
 function newestFirst(a, b) {
   return Date.parse(b.submitted_at) - Date.parse(a.submitted_at);
+}
+
+function renderDecision(container, expense) {
+  const review = expense.review;
+  const badge = document.createElement('span');
+  const partial = review?.status === 'approved' && validCents(review.approvedMinor) &&
+    review.approvedMinor < expense.amount_cents;
+  badge.className = expense.demo ? 'expense-status is-demo' : 'expense-status';
+  badge.textContent = review ? (partial ? 'Partially approved' : reviewLabels[review.status]) :
+    expense.demo ? 'Demo only' : 'Submitted';
+  container.replaceChildren(badge);
+  if (!review) return;
+  badge.dataset.state = review.status;
+  if (partial) {
+    const amount = document.createElement('strong');
+    amount.className = 'review-detail';
+    amount.textContent = formatAmount(review.approvedMinor) + ' of ' + formatAmount(expense.amount_cents) + ' approved';
+    container.append(amount);
+  }
+  if (typeof review.reason === 'string' && review.reason) {
+    const reason = document.createElement('span');
+    reason.className = 'review-detail';
+    reason.textContent = review.reason;
+    container.append(reason);
+  }
+  if (typeof review.id === 'string' && /^[a-f0-9]{32}$/.test(review.id)) {
+    const link = document.createElement('a');
+    link.className = 'text-button review-link';
+    link.href = '#review-' + review.id;
+    link.textContent = 'View review';
+    container.append(link);
+  }
 }
 
 function expenseRow(expense) {
@@ -156,10 +194,7 @@ function expenseRow(expense) {
   date.textContent = dateFormat.format(new Date(expense.submitted_at));
   row.insertCell().append(date);
 
-  const status = document.createElement('span');
-  status.className = expense.demo ? 'expense-status is-demo' : 'expense-status';
-  status.textContent = expense.demo ? 'Demo only' : 'Submitted';
-  row.insertCell().append(status);
+  renderDecision(row.insertCell(), expense);
   return row;
 }
 
@@ -196,24 +231,36 @@ async function expenseApi(options, failureMessage) {
   return body;
 }
 
-async function refreshExpenses() {
+async function refreshExpenses(quiet = false) {
+  clearTimeout(reviewTimer);
   const request = ++historyRequest;
   const failureMessage = 'Could not load saved expenses. Try again.';
-  historyLoading = true;
+  historyLoading = !quiet;
   historyError = '';
-  renderExpenses();
+  let changed = true;
+  if (!quiet) renderExpenses();
   try {
     const body = await expenseApi({ cache: 'no-store' }, failureMessage);
     if (request !== historyRequest) return;
     const records = Array.isArray(body?.expenses) ? body.expenses.map((record) => readExpense(record)) : null;
     if (!records || records.some((record) => record === null)) throw new Error(failureMessage);
-    savedExpenses = records.sort(newestFirst).slice(0, maxSavedExpenses);
+    const next = records.sort(newestFirst).slice(0, maxSavedExpenses);
+    const previous = savedExpenses.find(({ id }) => id === confirmationId.textContent);
+    changed = !quiet || JSON.stringify(next) !== JSON.stringify(savedExpenses);
+    savedExpenses = next;
+    const confirmed = !confirmation.hidden && savedExpenses.find(({ id }) => id === confirmationId.textContent);
+    if (confirmed && JSON.stringify(confirmed.review) !== JSON.stringify(previous?.review)) {
+      renderDecision(byId('confirmation-review'), confirmed);
+    }
   } catch (error) {
     if (request === historyRequest) historyError = error.message;
   } finally {
     if (request === historyRequest) {
       historyLoading = false;
-      renderExpenses();
+      if (changed) renderExpenses();
+      if (!historyError && savedExpenses.some(({ review }) => review?.status === 'queued')) {
+        reviewTimer = setTimeout(() => refreshExpenses(true), 2000);
+      }
     }
   }
 }
@@ -460,7 +507,8 @@ async function submitExpense(file, category, amountCents) {
     if (value) data.append(field, value);
   }
   const failureMessage = 'Could not confirm the expense. Check your expenses before trying again.';
-  const body = await expenseApi({ method: 'POST', body: data }, failureMessage);
+  submissionKey ??= crypto.randomUUID();
+  const body = await expenseApi({ method: 'POST', body: data, headers: { 'Idempotency-Key': submissionKey } }, failureMessage);
   const expense = readExpense(body);
   if (expense?.amount_cents !== amountCents) throw new Error(failureMessage);
   return expense;
@@ -545,11 +593,10 @@ form.addEventListener('submit', async (event) => {
     return;
   }
 
-  const incompleteDate = [detailInputs.purchase_date, detailInputs.posted_date]
-    .find((input) => input.validity.badInput);
-  if (incompleteDate) {
-    setError('Enter a complete date or leave it blank.', incompleteDate.name);
-    incompleteDate.focus();
+  const purchaseDate = detailInputs.purchase_date;
+  if (purchaseDate.validity.badInput) {
+    setError('Enter a complete purchase date or leave it blank.', purchaseDate.name);
+    purchaseDate.focus();
     return;
   }
 
@@ -566,6 +613,7 @@ form.addEventListener('submit', async (event) => {
     confirmationAmount.textContent = formatAmount(result.amount_cents);
     confirmationMerchant.textContent = result.merchant;
     confirmationMerchantRow.hidden = !result.merchant;
+    renderDecision(byId('confirmation-review'), result);
     form.hidden = true;
     confirmation.hidden = false;
     confirmation.tabIndex = -1;
@@ -579,6 +627,7 @@ form.addEventListener('submit', async (event) => {
 });
 
 newExpense.addEventListener('click', () => {
+  submissionKey = undefined;
   form.reset();
   clearReceipt();
   setError();
@@ -588,9 +637,13 @@ newExpense.addEventListener('click', () => {
   chooseFile.focus();
 });
 
-retryExpenses.addEventListener('click', refreshExpenses);
+retryExpenses.addEventListener('click', () => refreshExpenses());
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) refreshExpenses();
+});
 retryExtraction.addEventListener('click', () => {
   if (receipt && !extractionRequest) extractDetails(receipt.file, selectionVersion, editVersion);
 });
 const extractionReady = loadExtractionSettings();
 refreshExpenses();
+startReviewPanel(() => refreshExpenses(true));

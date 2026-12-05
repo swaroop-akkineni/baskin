@@ -11,6 +11,7 @@ const properties = {
   posted_date: { type: ['string', 'null'], description: 'Explicit posting date in YYYY-MM-DD.' },
   purchaser: { type: ['string', 'null'], description: 'Person explicitly identified as the purchaser, customer, or cardholder.' },
   merchant_address: { type: ['string', 'null'], description: 'Visible merchant location or address, including partial addresses.' },
+  receipt_text: { type: ['string', 'null'], description: 'Printed purchase line items with their visible amounts. Return null when no items are legible. Omit payment and personal identifiers.' },
 };
 
 const receiptSchema = {
@@ -60,6 +61,7 @@ function readDetails(response) {
     posted_date: dateField(value.posted_date),
     purchaser: textField(value.purchaser, 160),
     merchant_address: textField(value.merchant_address, 320),
+    receipt_text: textField(value.receipt_text, 4000),
   };
 }
 

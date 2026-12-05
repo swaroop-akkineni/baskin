@@ -8,7 +8,7 @@
   <link rel="icon" href="/brand.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="/navigation.css">
-  <script src="./app.js" defer></script>
+  <script type="module" src="./app.js"></script>
 </head>
 <body>
   <header class="site-header">
@@ -18,7 +18,7 @@
         <a href="/">Policies</a>
         <a href="/reimbursements/" aria-current="page">Reimbursements</a>
       </nav>
-      <span class="site-edition">Finance studio</span>
+      <a class="site-settings" href="/settings">Settings</a>
     </div>
   </header>
 
@@ -87,16 +87,17 @@
                 <input id="purchase-date" name="purchase_date" type="date">
               </div>
               <div class="receipt-input">
-                <label for="posted-date">Posted date</label>
-                <input id="posted-date" name="posted_date" type="date">
-              </div>
-              <div class="receipt-input">
                 <label for="purchaser">Purchaser</label>
                 <input id="purchaser" name="purchaser" type="text" maxlength="160">
               </div>
               <div class="receipt-input receipt-input-wide">
                 <label for="merchant-address">Merchant address</label>
                 <input id="merchant-address" name="merchant_address" type="text" maxlength="320">
+              </div>
+              <div class="receipt-input receipt-input-wide">
+                <label for="receipt-text">Itemized purchases (optional)</label>
+                <textarea id="receipt-text" name="receipt_text" maxlength="4000" rows="3" aria-describedby="receipt-text-help"></textarea>
+                <small id="receipt-text-help">Include items and prices from the receipt so the reviewer can check which charges qualify.</small>
               </div>
             </div>
           </fieldset>
@@ -140,6 +141,7 @@
             <div><dt>Amount</dt><dd id="confirmation-amount"></dd></div>
             <div><dt>Category</dt><dd id="confirmation-category"></dd></div>
             <div><dt>Expense ID</dt><dd id="confirmation-id"></dd></div>
+            <div><dt>Review</dt><dd id="confirmation-review" aria-live="polite"></dd></div>
           </dl>
           <div class="confirmation-actions">
             <button id="new-expense" class="primary" type="button">Submit another <span aria-hidden="true">→</span></button>
@@ -201,6 +203,11 @@
       </div>
       <p id="expenses-limit" class="history-message" hidden>Showing the latest 50 saved expenses.</p>
       <p id="expenses-legacy-note" class="history-message" hidden>Demo entries are stored in this browser.</p>
+    </section>
+    <section id="review-detail" class="panel history review-panel" aria-label="Review details" tabindex="-1" hidden>
+      <a class="text-button" href="#expenses-heading">Back to your expenses</a>
+      <p id="review-message" role="status"></p>
+      <div id="review-content"></div>
     </section>
   </main>
 </body>
