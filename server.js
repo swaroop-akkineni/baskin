@@ -3,11 +3,21 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { makeReviewer } from './review.js';
 import { makeStorage } from './storage.js';
-import { makeExpenses } from './expenses.js';
+import { MongoClient } from 'mongodb';
+import { makeExpenseRoutes } from './expenses.js';
+import { makeExpenses } from './expense-reviews.js';
 import { makeRampClient, rampEvent } from './ramp.js';
 
 const storage = await makeStorage();
 const reviewPolicy = await makeReviewer(storage.mode);
+const mongo = new MongoClient(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017', {
+  serverSelectionTimeoutMS: 3000,
+  connectTimeoutMS: 3000,
+  socketTimeoutMS: 10000,
+  writeConcern: { w: 'majority' },
+});
+const expenseDb = mongo.db(process.env.MONGODB_DATABASE || 'reimbursement_mock');
+const handleExpense = makeExpenseRoutes(expenseDb.collection('expenses'), () => expenseDb.command({ ping: 1 }));
 const org = process.env.POLICY_ORG || 'demo';
 if (!/^[a-z0-9_-]+$/i.test(org)) throw new Error('Invalid POLICY_ORG');
 const root = 'orgs/' + org + '/policies/';
@@ -217,17 +227,25 @@ function json(res, data, status = 200) {
 }
 
 const assets = new Map(await Promise.all([
-  ['/', 'index.html', 'text/html'], ['/app.js', 'app.js', 'text/javascript'],
-  ['/style.css', 'style.css', 'text/css'], ['/expenses', 'expenses.html', 'text/html'],
-  ['/expenses.js', 'expenses.js', 'text/javascript'],
-].map(async ([route, file, type]) => [route, { type, body: await readFile(new URL('./public/' + file, import.meta.url)) }])));
+  ['/', './public/index.html', 'text/html'],
+  ['/app.js', './public/app.js', 'text/javascript'],
+  ['/style.css', './public/style.css', 'text/css'],
+  ['/expenses', './public/expenses.html', 'text/html'],
+  ['/expenses.js', './public/expenses.js', 'text/javascript'],
+  ['/navigation.css', './public/navigation.css', 'text/css'],
+  ['/reimbursements/', './reimbusement-mock-server/frontend/index.html', 'text/html'],
+  ['/reimbursements/app.js', './reimbusement-mock-server/frontend/app.js', 'text/javascript'],
+  ['/reimbursements/styles.css', './reimbusement-mock-server/frontend/styles.css', 'text/css'],
+  ['/reimbursements/samples/forma-athletics.png', './reimbusement-mock-server/frontend/samples/forma-athletics.png', 'image/png'],
+].map(async ([route, file, type]) => [route, { type, body: await readFile(new URL(file, import.meta.url)) }])));
 
+const contentSecurityPolicy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'";
 const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy', contentSecurityPolicy);
   try {
-    const path = new URL(req.url, 'http://localhost').pathname;
+    const { pathname: path, search } = new URL(req.url, 'http://localhost');
     if (req.method === 'POST' && path === '/webhooks/ramp') {
       if (!rampSecret) fail(503, 'Ramp webhook intake is not configured.');
       const event = rampEvent(await readRaw(req), req.headers['x-ramp-signature'], rampSecret, process.env.RAMP_BUSINESS_ID);
@@ -239,6 +257,7 @@ const server = createServer(async (req, res) => {
       const result = await expenses.submitRamp(event);
       return json(res, { id: result.expense.id, duplicate: result.duplicate }, 202);
     }
+    if (req.method === 'GET' && path === '/healthz' && await handleExpense(req, res, path)) return;
     if (adminHash && !timingSafeEqual(digest(req.headers.authorization || ''), adminHash)) {
       res.setHeader('WWW-Authenticate', 'Basic realm="Baskin"');
       fail(401, 'Admin sign-in required.');
@@ -247,11 +266,20 @@ const server = createServer(async (req, res) => {
       res.writeHead(204);
       return res.end();
     }
+    if (req.method === 'GET' && path === '/reimbursements') {
+      res.writeHead(308, { Location: '/reimbursements/' + search });
+      return res.end();
+    }
     const asset = assets.get(path);
     if (req.method === 'GET' && asset) {
-      res.writeHead(200, { 'Content-Type': asset.type + '; charset=utf-8' });
+      if (path === '/reimbursements/') {
+        res.setHeader('Content-Security-Policy', contentSecurityPolicy + "; img-src 'self' blob:");
+      }
+      const type = asset.type.startsWith('text/') ? asset.type + '; charset=utf-8' : asset.type;
+      res.writeHead(200, { 'Content-Type': type });
       return res.end(asset.body);
     }
+    if (await handleExpense(req, res, path)) return;
     if (path === '/api/integrations/ramp/verification' && req.method === 'GET') {
       if (!adminHash) fail(404, 'Not found.');
       const challenge = await storage.read(challengeKey);
@@ -262,14 +290,14 @@ const server = createServer(async (req, res) => {
       const data = await readBody(req);
       return json(res, await expenses.saveCompany(data.records));
     }
-    if (path === '/api/expenses') {
+    if (path === '/api/expense-reviews') {
       if (req.method === 'GET') return json(res, { mode: storage.mode, expenses: expenses.list() });
       if (req.method === 'POST') {
         const result = await expenses.submitManual(await readBody(req), req.headers['idempotency-key']);
         return json(res, result, 202);
       }
     }
-    const expenseRoute = path.match(/^\/api\/expenses\/([a-f0-9]{32})(?:\/(decision|retry))?$/);
+    const expenseRoute = path.match(/^\/api\/expense-reviews\/([a-f0-9]{32})(?:\/(decision|retry))?$/);
     if (expenseRoute) {
       const [, id, action] = expenseRoute;
       if (!action && req.method === 'GET') {

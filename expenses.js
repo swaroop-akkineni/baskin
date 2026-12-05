@@ -1,239 +1,191 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { assessExpense, budgetConfig, bucketId, resolveBudget, supportedCurrency } from './expense-decision.js';
-import { makeSandboxWorker } from './sandbox.js';
-import { makeContextConnectors, normalizeCompany } from './expense-context.js';
+import { ObjectId } from 'mongodb';
+import sharp from 'sharp';
 
-function reject(status, message) {
-  throw Object.assign(new Error(message), { status });
+const base = '/api/expenses';
+const categories = new Set(['wellness', 'gym', 'education']);
+const imageTypes = { png: 'image/png', jpeg: 'image/jpeg' };
+const maxReceiptBytes = 5 * 1024 * 1024;
+const maxPixels = 24_000_000;
+const maxBodyBytes = maxReceiptBytes + 64 * 1024;
+const metadataFields = { 'receipt.data': 0 };
+
+class ExpenseError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
 }
 
-function inputText(input, field, max, required = false) {
-  const value = input[field] ?? '';
-  if (typeof value !== 'string' || value.length > max || (required && !value.trim())) {
-    reject(400, 'Invalid ' + field + '.');
-  }
-  return value.trim();
+function fail(status, code, message) {
+  throw new ExpenseError(status, code, message);
 }
 
-function manualExpense(input) {
-  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0 || !supportedCurrency(input.currency)) {
-    reject(400, 'Provide a positive integer amount in the currency’s minor unit and a valid currency.');
+function tooLarge() {
+  fail(413, 'receipt_too_large', 'Upload one receipt image up to 5 MiB.');
+}
+
+function unsupportedImage() {
+  fail(415, 'unsupported_media_type', 'Upload a PNG or JPEG receipt with a matching media type.');
+}
+
+async function readForm(req) {
+  const contentType = req.headers['content-type'] ?? '';
+  if (!/^multipart\/form-data(?:\s*;|$)/i.test(contentType)) {
+    fail(415, 'unsupported_media_type', 'Send a multipart form with a receipt and category.');
   }
+  if (Number(req.headers['content-length']) > maxBodyBytes) tooLarge();
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxBodyBytes) tooLarge();
+    chunks.push(chunk);
+  }
+  try {
+    return await new Request('http://localhost/api/expenses', {
+      method: 'POST',
+      headers: { 'Content-Type': contentType },
+      body: Buffer.concat(chunks, size),
+    }).formData();
+  } catch {
+    fail(400, 'invalid_request', 'The multipart form could not be read.');
+  }
+}
+
+function expenseAmount(form) {
+  const amounts = form.getAll('amount_cents');
+  const currencies = form.getAll('currency');
+  if (currencies.length > 1 || (currencies.length && (currencies[0] !== 'USD' || !amounts.length))) {
+    fail(400, 'invalid_currency', 'Use USD with a valid expense amount.');
+  }
+  if (!amounts.length) return {};
+  const [amount] = amounts;
+  if (amounts.length !== 1 || typeof amount !== 'string' || !/^[1-9]\d{0,15}$/.test(amount) ||
+      !Number.isSafeInteger(Number(amount))) {
+    fail(400, 'invalid_amount', 'Enter the amount as a positive integer number of cents.');
+  }
+  return { amount_cents: Number(amount), currency: 'USD' };
+}
+
+async function readReceipt(form) {
+  const files = form.getAll('receipt');
+  const [file] = files;
+  if (files.length !== 1 || !(file instanceof File) || !file.size) {
+    fail(400, 'invalid_receipt', 'Attach one receipt image.');
+  }
+  if (file.size > maxReceiptBytes) tooLarge();
+  const declaredType = file.type.toLowerCase();
+  const genericType = !declaredType || declaredType === 'application/octet-stream';
+  if (!genericType && !Object.values(imageTypes).includes(declaredType)) unsupportedImage();
+
+  const data = Buffer.from(await file.arrayBuffer());
+  const png = data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  const jpeg = data[0] === 255 && data[1] === 216 && data[2] === 255;
+  const format = png ? 'png' : jpeg ? 'jpeg' : null;
+  if (!format) fail(400, 'invalid_receipt', 'The receipt could not be read as PNG or JPEG.');
+  const contentType = imageTypes[format];
+  if (!genericType && declaredType !== contentType) unsupportedImage();
+
+  try {
+    const image = sharp(data, { failOn: 'warning', limitInputPixels: maxPixels });
+    const info = await image.metadata();
+    if (info.width * (info.pageHeight ?? info.height) > maxPixels) {
+      fail(413, 'receipt_too_large', 'Use a receipt image with up to 24 megapixels.');
+    }
+    if (info.format !== format) unsupportedImage();
+    await image.raw().toBuffer();
+  } catch (error) {
+    if (error instanceof ExpenseError) throw error;
+    if (error.message === 'Input image exceeds pixel limit') {
+      fail(413, 'receipt_too_large', 'Use a receipt image with up to 24 megapixels.');
+    }
+    fail(400, 'invalid_receipt', 'The receipt could not be read as PNG or JPEG.');
+  }
+  return { content_type: contentType, size_bytes: data.length, data };
+}
+
+function metadata(expense) {
+  const { _id, category, status, submitted_at, amount_cents, currency, receipt } = expense;
   return {
-    merchant: inputText(input, 'merchant', 160, true), currency: input.currency, amountMinor: input.amountMinor,
-    memo: inputText(input, 'memo', 2000), receiptText: inputText(input, 'receiptText', 8000),
-    department: inputText(input, 'department', 120),
-    employeeReference: inputText(input, 'employeeReference', 160), categoryHint: '',
+    id: _id.toHexString(),
+    category,
+    status,
+    submitted_at: submitted_at.toISOString(),
+    ...(amount_cents === undefined ? {} : { amount_cents, currency }),
+    receipt: { content_type: receipt.content_type, size_bytes: receipt.size_bytes },
   };
 }
 
-function demoExpenseReview({ expense, published }) {
-  const text = [expense.memo, expense.receiptText, expense.categoryHint].join(' ');
-  const category = /\b(?:alcohol|beer|wine|liquor)\b/i.test(text) ? 'Alcohol' :
-    /\b(?:dinner|food|meal)\b/i.test(text) ? 'Client dinners' : expense.categoryHint || 'Uncategorized';
-  const normalized = category.toLowerCase();
-  const candidates = published.flatMap((policy) => policy.rules.flatMap((rule, ruleIndex) =>
-    (rule.category.toLowerCase() === normalized ||
-      (normalized === 'client dinners' && rule.category.toLowerCase() === 'client dinner food')) &&
-    /^all employees$/i.test(rule.audience)
-      ? [{ revisionId: policy.id, ruleIndex, rule }] : []));
-  const deny = candidates.filter(({ rule }) => rule.effect === 'deny');
-  const allow = candidates.filter(({ rule }) => rule.effect === 'allow');
-  const noReceipt = !expense.receiptText && category === 'Client dinners';
-  const ambiguous = category === 'Alcohol' && /\b(?:dinner|meal|food)\b/i.test(text);
-  const decision = ambiguous || noReceipt || (!deny.length && !allow.length) ? 'escalate' :
-    deny.length ? 'decline' : 'approve';
-  return {
-    category, tags: category === 'Uncategorized' ? [] : [category],
-    decision,
-    eligibleMinor: decision === 'approve' ? expense.amountMinor : decision === 'decline' ? 0 : null,
-    reason: ambiguous ? 'An itemized review is needed to separate the food and alcohol charges.' :
-      noReceipt ? 'Provide itemized receipt evidence for the client meal.' :
-      decision === 'approve' ? 'The supplied expense and receipt match a published allowance.' :
-      decision === 'decline' ? 'A published exclusion applies to this expense.' :
-      'The local demo could not match the expense to a published policy.',
-    policies: (decision === 'decline' ? deny : decision === 'approve' ? allow : [])
-      .map(({ revisionId, ruleIndex }) => ({ revisionId, ruleIndex })),
-    citations: [],
-  };
+async function database(operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    console.error('Expense database operation failed', error.name);
+    fail(503, 'database_unavailable', 'The expense database could not complete the request.');
+  }
 }
 
-const expenseId = (parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
+function json(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(data));
+}
 
-export async function makeExpenses({ storage, org, serialize, getPolicies, getPolicyVersion, ramp }) {
-  const root = 'orgs/' + org + '/';
-  const stateKey = root + 'expenses/state.json';
-  const budgets = budgetConfig(process.env.EXPENSE_BUDGETS_JSON, storage.mode);
-  const lookupContext = makeContextConnectors();
-  let entries = await storage.read(stateKey) || {};
-  let queue = Promise.resolve();
-  const jobs = new Set();
-  const run = storage.mode === 'local' ? demoExpenseReview : await makeSandboxWorker({
-    kind: 'expense',
-    entry: new URL('./expense-worker.js', import.meta.url),
-    instructionsPath: new URL('./agent/expense-instructions.md', import.meta.url),
-    extraEnv: { ...(process.env.YOU_API_KEY && { YOU_API_KEY: process.env.YOU_API_KEY }) },
-  });
+export function makeExpenseRoutes(collection, ping) {
+  return async (req, res, path) => {
+    const match = /^\/api\/expenses\/([^/]+)$/.exec(path);
+    const health = req.method === 'GET' && path === '/healthz';
+    const create = req.method === 'POST' && path === base;
+    const list = req.method === 'GET' && path === base;
+    const lookup = req.method === 'GET' && match;
+    if (!health && !create && !list && !lookup) return false;
 
-  async function save(entry) {
-    const next = { ...entries, [entry.id]: entry };
-    await storage.write(stateKey, next);
-    entries = next;
-    return entry;
-  }
-
-  function schedule(entry) {
-    if (jobs.has(entry.reviewId)) return;
-    jobs.add(entry.reviewId);
-    queue = queue.then(() => processExpense(entry)).catch((error) => {
-      console.error('Could not persist expense review', entry.id, error.name);
-    }).finally(() => jobs.delete(entry.reviewId));
-  }
-
-  async function processExpense(entry) {
-    let expense = entry.expense;
-    let report;
-    let policyVersion;
-    let retryable = false;
-    let contextStatus;
     try {
-      if (entry.source.kind === 'ramp') expense = await ramp.fetchExpense(entry.source);
-      if (expense.nonExpense || !(expense.amountMinor > 0) || !supportedCurrency(expense.currency)) {
-        report = { decision: 'escalate', reason: 'Verify the settlement amount, currency, or refund before deciding.' };
-      } else {
-        const { version, published } = await getPolicies();
-        policyVersion = version;
-        const [stored, context] = await Promise.all([
-          storage.read(root + 'company/context.json'), lookupContext(entry, expense),
-        ]);
-        const company = [...normalizeCompany(stored), ...context.records];
-        contextStatus = context.status;
-        const { employeeReference, ...expenseEvidence } = expense;
-        const input = { reviewId: entry.reviewId, expense: expenseEvidence, contextStatus };
-        const raw = storage.mode === 'local' ? await run({ ...input, published }) : await run(input, {
-          'policies.json': Buffer.from(JSON.stringify(published)),
-          'company.json': Buffer.from(JSON.stringify(company)),
-        });
-        report = assessExpense(raw, expense, published, company);
-        const unavailable = Object.entries(contextStatus).filter(([, status]) => status === 'unavailable');
-        if (unavailable.length) {
-          const systems = unavailable.map(([system]) => system === 'hr' ? 'HR' : 'Finance').join(' and ');
-          report = { ...report, decision: 'escalate', reason: systems + ' lookup failed. Retry or review manually.' };
-          retryable = true;
+      if (health) {
+        await database(ping);
+        json(res, 200, { status: 'ok' });
+      } else if (create) {
+        const form = await readForm(req);
+        const category = form.getAll('category');
+        if (category.length !== 1 || !categories.has(category[0])) {
+          fail(400, 'invalid_category', 'Choose wellness, gym, or education.');
         }
+        const amount = expenseAmount(form);
+        const receipt = await readReceipt(form);
+        const expense = {
+          _id: new ObjectId(),
+          category: category[0],
+          status: 'submitted',
+          submitted_at: new Date(),
+          ...amount,
+          receipt,
+        };
+        await database(() => collection.insertOne(expense));
+        res.setHeader('Location', base + '/' + expense._id.toHexString());
+        json(res, 201, metadata(expense));
+      } else if (list) {
+        const expenses = await database(() => collection.find({}, {
+          projection: metadataFields,
+          sort: { submitted_at: -1, _id: -1 },
+          limit: 50,
+        }).toArray());
+        json(res, 200, { expenses: expenses.map(metadata) });
+      } else {
+        const id = match[1];
+        if (!/^[a-f0-9]{24}$/i.test(id)) {
+          fail(400, 'invalid_expense_id', 'Use the ID returned when submitting the expense.');
+        }
+        const expense = await database(() => collection.findOne(
+          { _id: new ObjectId(id) }, { projection: metadataFields },
+        ));
+        if (!expense) fail(404, 'expense_not_found', 'No expense was found with that ID.');
+        json(res, 200, metadata(expense));
       }
     } catch (error) {
-      console.error('Expense review failed', entry.id, error.name);
-      report = { decision: 'escalate', reason: 'Expense lookup or research failed. Retry the review.' };
-      retryable = true;
+      if (!(error instanceof ExpenseError)) throw error;
+      if (!req.complete) req.resume();
+      json(res, error.status, { error: { code: error.code, message: error.message } });
     }
-    await serialize(async () => {
-      if (entries[entry.id]?.reviewId !== entry.reviewId) return;
-      if (policyVersion !== undefined && policyVersion !== getPolicyVersion()) {
-        report = { ...report, decision: 'escalate', reason: 'Published policies changed. Retry with the current policy set.' };
-        retryable = true;
-      }
-      let status = report.decision === 'decline' ? 'declined' : 'needs_review';
-      let approved = { approvedMinor: 0, budgetBucket: null };
-      if (report.decision === 'approve') {
-        const allocation = resolveBudget(entries, budgets, expense.currency, report.eligibleMinor, report.budgetBucket);
-        if (allocation) {
-          approved = allocation;
-          status = allocation.approvedMinor ? 'approved' : 'declined';
-        } else {
-          report = { ...report, reason: 'Configure a budget in the expense currency before approving.' };
-          retryable = true;
-        }
-      }
-      await save({
-        ...entry, ...approved, expense, report, policyVersion, contextStatus, status, retryable,
-        reviewedAt: new Date().toISOString(),
-      });
-    });
-  }
-
-  async function submit(id, source, expense) {
-    return serialize(async () => {
-      const existing = entries[id];
-      if (existing) {
-        if (source.kind === 'manual' && JSON.stringify(expense) !== JSON.stringify(existing.expense)) {
-          reject(409, 'The idempotency key belongs to a different expense.');
-        }
-        if (existing.status === 'queued') schedule(existing);
-        return { expense: existing, duplicate: true };
-      }
-      const entry = await save({
-        id, source, expense, reviewId: randomUUID(), status: 'queued',
-        approvedMinor: 0, budgetBucket: null, submittedAt: new Date().toISOString(),
-      });
-      schedule(entry);
-      return { expense: entry, duplicate: false };
-    });
-  }
-
-  for (const entry of Object.values(entries)) if (entry.status === 'queued') schedule(entry);
-
-  return {
-    async saveCompany(records) {
-      if (!Array.isArray(records)) reject(400, 'Provide a records array.');
-      let company;
-      try {
-        company = normalizeCompany(records);
-      } catch {
-        reject(400, 'Invalid company records. Use unique IDs, titles, and text.');
-      }
-      await serialize(() => storage.write(root + 'company/context.json', company));
-      return { count: company.length };
-    },
-    list: () => Object.values(entries).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt)),
-    get: (id) => entries[id] ?? null,
-    submitManual(input, idempotencyKey) {
-      if (idempotencyKey && !/^[\w-]{1,128}$/.test(idempotencyKey)) reject(400, 'Invalid idempotency key.');
-      return submit(idempotencyKey ? expenseId(['manual', idempotencyKey]) : expenseId([randomUUID()]),
-        { kind: 'manual' }, manualExpense(input));
-    },
-    submitRamp(source) {
-      return submit(expenseId(['ramp', source.businessId, source.resource, source.resourceId]),
-        { ...source, kind: 'ramp' }, null);
-    },
-    async retry(id) {
-      return serialize(async () => {
-        const entry = entries[id];
-        if (!entry) reject(404, 'Expense not found.');
-        if (entry.status !== 'needs_review' && entry.status !== 'queued') reject(409, 'This expense is already decided.');
-        if (entry.status === 'queued' && jobs.has(entry.reviewId)) return entry;
-        const next = await save({ ...entry, reviewId: randomUUID(), status: 'queued', retryable: false });
-        schedule(next);
-        return next;
-      });
-    },
-    async decide(id, data) {
-      const note = inputText(data, 'note', 1500, true);
-      if (!['approve', 'decline'].includes(data.decision)) reject(400, 'Choose approve or decline.');
-      return serialize(async () => {
-        const entry = entries[id];
-        if (!entry) reject(404, 'Expense not found.');
-        if (entry.status !== 'needs_review') reject(409, 'This expense is not awaiting review.');
-        let approved = { approvedMinor: 0, budgetBucket: null };
-        if (data.decision === 'approve') {
-          const expense = entry.expense;
-          if (!expense || expense.nonExpense || !(expense.amountMinor > 0) || !supportedCurrency(expense.currency)) {
-            reject(409, 'A positive expense amount and currency are required.');
-          }
-          const bucket = data.budgetBucket || entry.report?.budgetBucket || 'default';
-          if (!bucketId(bucket)) reject(400, 'Invalid budget bucket.');
-          const eligible = data.eligibleMinor ?? entry.report?.eligibleMinor ?? expense.amountMinor;
-          if (!Number.isSafeInteger(eligible) || eligible < 1 || eligible > expense.amountMinor) {
-            reject(400, 'Enter a positive eligible amount up to the expense total.');
-          }
-          approved = resolveBudget(entries, budgets, expense.currency, eligible, bucket);
-          if (!approved?.approvedMinor) reject(409, 'No funds are available in that budget and currency.');
-        }
-        return save({
-          ...entry, ...approved, status: data.decision === 'approve' ? 'approved' : 'declined',
-          resolution: { note, at: new Date().toISOString() }, retryable: false,
-        });
-      });
-    },
+    return true;
   };
 }

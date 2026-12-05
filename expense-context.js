@@ -5,7 +5,7 @@ export function normalizeCompany(raw, system = 'company') {
   if (!Array.isArray(raw) || raw.length > 100) throw new Error('Invalid company context.');
   const ids = new Set();
   return raw.map(({ id, title, text }) => {
-    if (!bucketId(id) || ids.has(id) || (system === 'company' && /^(?:web|finance|hr)-/i.test(id)) ||
+    if (!bucketId(id) || ids.has(id) || (system === 'company' && /^(?:web|finance|hr|expense)-/i.test(id)) ||
         typeof title !== 'string' || typeof text !== 'string' || !title.trim() || !text.trim() ||
         title.length > 200 || text.length > 5000) throw new Error('Invalid company context record.');
     ids.add(id);

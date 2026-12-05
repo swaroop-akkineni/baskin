@@ -12,6 +12,7 @@ export async function makeStorage() {
     const disk = await getDisk(diskId);
     return {
       mode: 'archil',
+      diskId: disk.id,
       async read(key) {
         try {
           return JSON.parse(new TextDecoder().decode(await disk.getObject(key)));
@@ -23,6 +24,10 @@ export async function makeStorage() {
       },
       async write(key, value) {
         await disk.putObject(key, JSON.stringify(value));
+      },
+      async removeMany(keys) {
+        const result = await disk.deleteObjects(keys);
+        if (result.errors.length) throw new Error('Some workspace objects could not be deleted.');
       },
     };
   }

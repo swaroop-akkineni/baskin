@@ -1,0 +1,36 @@
+name: baskin
+services:
+  app:
+    build: .
+    init: true
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATA_DIR: /app/.data
+      MONGODB_URI: mongodb://mongo:27017
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+    volumes:
+      - policy_data:/app/.data
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(res => process.exit(res.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  mongo:
+    image: mongo:8.0
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping: 1})"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  policy_data:
+  mongo_data:

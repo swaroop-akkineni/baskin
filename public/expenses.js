@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const base = '/api/expenses';
+const base = '/api/expense-reviews';
 let entries = [];
 let selectedId = null;
 let submitKey;

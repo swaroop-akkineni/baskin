@@ -2,14 +2,47 @@
 
 Create an expense policy in plain language, review the extracted rules and any conflicts, answer the validator's questions, and publish. Editing creates a new draft while the current published revision stays active. Archiving removes a policy from future reviews and preserves its history.
 
-## Run the local demo
+## Run the local app
 
-With Node.js 22 or later, run `npm start` and open http://127.0.0.1:3000. Local mode uses JSON files under `.data/` and a sample-rule validator.
+With Docker running and Docker Compose installed, start the app and MongoDB from the repository root.
+
+```sh
+./start.sh
+```
+
+Open [Policy Studio](http://127.0.0.1:3000). The expense API is available at the same address. The script waits for both services to be ready. Use `PORT=3100 ./start.sh` to change the host port and `docker compose down` to stop the app. Separate Docker volumes preserve local policies and expenses between runs.
+
+For a host run with Node.js 24, use `npm ci` and `npm start`. Local policies use JSON files under `.data/`. The expense API uses MongoDB at `mongodb://127.0.0.1:27017` and database `reimbursement_mock` by default. Set `MONGODB_URI` and `MONGODB_DATABASE` in the environment or `.env` to use another instance.
+
+## Try Policy Studio
+
+Local mode uses a sample-rule validator.
 
 1. Create and publish **Alcohol exclusion** with the text “Alcohol is never reimbursable.”
 2. Create **Client dinners** with the text “Client dinners are reimbursable up to $100.”
 3. Answer the conflict question with “Only food qualifies, excluding alcohol.” Publish after the new review clears.
 4. Edit the published policy and check **Published revision** to see the version that remains active. Use **Revision history** to read earlier drafts and clarifications.
+
+## Reimbursements
+
+Select **Reimbursements** in the app header or open [the reimbursement form](http://127.0.0.1:3000/reimbursements/). Use the included receipt or upload an image, enter a USD amount, and choose a category. MongoDB stores the original receipt and expense details. **Your expenses** shows the latest 50 saved submissions.
+
+The [frontend launcher](reimbusement-mock-server/frontend/README.md) can start the app on the original preview port, `4173`. Older browser-only entries appear with a **Demo only** label on the origin where they were created and stay in that browser.
+
+### Submit an expense through the API
+
+Send a multipart request with a PNG or JPEG receipt up to 5 MiB and 24 megapixels. The categories are `wellness`, `gym`, and `education`. To supply an amount, use a positive integer in `amount_cents` and optionally include `currency=USD`.
+
+```sh
+curl -i http://127.0.0.1:3000/api/expenses \
+  -F 'receipt=@/path/to/sample-receipt.png;type=image/png' \
+  -F 'category=gym' \
+  -F 'amount_cents=6400'
+```
+
+`201 Created` returns the expense ID and a `Location` header. Fetch `GET /api/expenses/<id>` for its metadata or `GET /api/expenses` for the 50 most recent expenses. MongoDB stores the original receipt bytes. The JSON responses include the receipt type and size.
+
+After `npm ci`, run `npm test` to check the expense API with a MongoDB test double.
 
 ## Run with Archil
 
@@ -19,9 +52,7 @@ Run one app server per organization and disk catalog. The server binds to loopba
 
 The app server uses Archil's S3-compatible object API for the catalog, revisions, and reviews. It starts an independent sandbox per review and uploads the input snapshot into the sandbox's own Archil-backed filesystem. The worker returns cited findings and extracted rules. The server checks them, stores the result, and deletes the sandbox. Pending reviews are recorded in the catalog and requeued on server restart. Each publish checks that the review matches the draft and current published policy set.
 
-Baskin stores expense decisions internally. A Ramp card transaction has already
-settled by the time this app reviews it. Expense decisions do not initiate
-payments or send approval, decline, or adjudication callbacks to Ramp.
+Expense intake uses MongoDB independently of the policy store. Give each organization its own `MONGODB_DATABASE` when several app instances share a MongoDB deployment. Ramp intake and the expense review inbox use the Archil-backed review workflow described below.
 
 ## Customize the review agent
 
@@ -43,7 +74,7 @@ the published snapshot and can check its draft rules for exact-scope conflicts.
 The app server verifies the citations and publish conditions before it saves
 or activates a revision.
 
-## Expenses and Ramp intake
+## Expense reviews and Ramp intake
 
 Open `/expenses` to submit a sample expense, see the agent's category and
 reason, open its citations, or resolve a flagged expense with a decision note.
@@ -52,12 +83,21 @@ client dinner with a business purpose and itemized receipt text. The local demo
 budget starts at USD 40. The first qualifying expense can be partially approved
 for USD 40. Local mode uses a deterministic reviewer.
 
-Each Archil expense review starts a **new sandbox**, including retries. Its own
-Archil-backed filesystem receives the exact published policy set and evidence
-for the job. The agent reads that snapshot, can use You.com for public merchant
-research, and returns a structured proposal. The server checks evidence and
-policy citations, applies caps and budget limits, and saves the outcome. The
-sandbox is deleted after the run and has a deletion timeout as a fallback.
+Each Archil expense review starts a **new sandbox**, including retries.
+Configure a distinct `ARCHIL_DISK_ID` per organization. The server stages the
+published policy snapshot and selected receipt, company, finance, and HR
+records under a unique job subdirectory on that disk. The sandbox mounts only
+that subdirectory at `/context` with read-only access. Its separate workspace
+at `/workspace` is writable.
+
+The model starts with the expense summary. It calls `context_catalog` to see
+record titles and policy categories, then uses `search_context` for small
+matching excerpts or `read_context_record` for bounded text and rule pages.
+Adapters should supply concise, relevant records instead of exporting raw
+tables. The worker verifies that the agent consulted its cited records, and
+the server verifies policy and evidence citations before applying budget
+limits. The sandbox is deleted after the run, and the server removes the
+staged objects.
 
 - Set `YOU_API_KEY` to enable You.com search in Archil mode. The search tool
   sends the merchant name in a fixed public query. It does not send receipts,
@@ -110,3 +150,5 @@ Baskin using the configured budget limits.
 
 Customize expense review in [agent/expense-instructions.md](agent/expense-instructions.md)
 and [agent/expense-tools.js](agent/expense-tools.js).
+
+Manual JSON review submissions use `POST /api/expense-reviews`. The multipart reimbursement API stays at `/api/expenses`. Review decisions are saved in Baskin and do not initiate payments or write back to Ramp.

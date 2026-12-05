@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 import { getAgentConfig } from './agent/config.js';
 
 export async function makeSandboxWorker({ kind, entry, instructionsPath, extraEnv = {} }) {
@@ -21,11 +22,12 @@ export async function makeSandboxWorker({ kind, entry, instructionsPath, extraEn
     target: 'node22', format: 'cjs', write: false,
   });
   const script = bundle.outputFiles[0].contents;
-  return async (input, files = {}) => {
+  return async (input, mounts = []) => {
     const sandbox = await createSandbox({
-      name: 'baskin-' + kind + '-' + input.reviewId,
+      name: 'baskin-' + kind + '-' + randomUUID(),
       baseImage: 'node:22-bookworm-slim', memSizeMiB: 1024,
       maxTtlSeconds: 600, onTimeout: 'delete',
+      ...(mounts.length && { mounts }),
     });
     try {
       const setup = await sandbox.exec('mkdir -p /workspace', { timeoutSeconds: 15 });
@@ -34,7 +36,6 @@ export async function makeSandboxWorker({ kind, entry, instructionsPath, extraEn
         'worker.cjs': script,
         'input.json': Buffer.from(JSON.stringify(input)),
         'instructions.md': instructions,
-        ...files,
       };
       await Promise.all(Object.entries(assets).map(([name, contents]) =>
         sandbox.files.uploadFile(contents, '/workspace/' + name, { mode: 0o400 })));
