@@ -22,11 +22,18 @@ test('sandbox deletion runs after a failed stop and preserves the worker outcome
   }, {
     createSandbox: async () => ({
       id: 'test-sandbox',
-      files: { uploadFile: async () => {} },
+      files: {
+        uploadFile: async () => {},
+        async downloadFile(path, write) {
+          assert.equal(path, '/workspace/result.json');
+          await write(Buffer.from('{"reviewed":'));
+          await write(Buffer.from('true}'));
+        },
+      },
       async exec(command) {
         if (command === 'mkdir -p /workspace/context/records') return { exitCode: 0 };
         if (workerFails) throw workerFailure;
-        return { exitCode: 0, stdout: '{"reviewed":true}' };
+        return { exitCode: 0, stdout: '' };
       },
       async stop() {
         cleanup.push('stop');
