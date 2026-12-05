@@ -157,6 +157,7 @@ function detail(entry) {
     section(panel, labels[entry.justification.by])
       .append(el('p', entry.justification.text, 'expense-line expense-reason'));
   }
+  if (reviewer && entry.reviewMemoryEnabled) renderReviewQuestion(panel, entry);
   if (entry.status === 'queued') return;
   if (report) {
     const review = section(panel, agentNote ? 'Agent note' : 'Review findings');
@@ -206,6 +207,46 @@ function detail(entry) {
     section(panel, 'Human decision').append(el('p', entry.resolution.reviewerName || 'Reviewer', 'pre'));
   }
   if (reviewer && entry.status === 'needs_review') renderResolution(panel, entry);
+}
+
+function renderReviewQuestion(panel, entry) {
+  const group = section(panel, 'Past review decisions');
+  const form = el('form', '', 'expense-line');
+  const label = el('label', 'Question about past reviews');
+  label.htmlFor = 'review-question';
+  const question = el('textarea');
+  question.id = 'review-question';
+  question.rows = 2;
+  question.required = true;
+  question.maxLength = 500;
+  const ask = el('button', 'Ask', 'quiet');
+  ask.type = 'submit';
+  const result = el('div', '', 'expense-line');
+  result.setAttribute('role', 'status');
+  form.append(label, question, ask);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!question.value.trim() || ask.disabled) return;
+    ask.disabled = true;
+    result.textContent = 'Checking past decisions…';
+    try {
+      const { decisions } = await request('/' + entry.id + '/question', 'POST', { question: question.value.trim() });
+      if (!decisions.length) {
+        result.textContent = 'No matching past decisions.';
+        return;
+      }
+      const matches = el('ul');
+      for (const { outcome, topics } of decisions) {
+        matches.append(el('li', `${outcome[0].toUpperCase()}${outcome.slice(1)} · ${topics.join(', ')}`));
+      }
+      result.replaceChildren(matches);
+    } catch (error) {
+      result.textContent = error.message;
+    } finally {
+      ask.disabled = false;
+    }
+  });
+  group.append(form, result);
 }
 
 function renderResolution(panel, entry) {

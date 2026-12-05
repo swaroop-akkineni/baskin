@@ -154,6 +154,31 @@ MongoDB database named `baskin_<company-id>`.
 To test Archil’s cross-disk denial using disposable disks, run
 `BASKIN_TEST_ARCHIL_ISOLATION=1 node --env-file=.env --test test/company-isolation.test.js`.
 
+### Reviewer memory
+
+Set `COGNEE_BASE_URL`, `COGNEE_API_KEY`, and `COGNEE_DATASET_ID` in the
+server environment or a private `.env` for a single company. Use a dedicated
+Baskin dataset. Set `COGNEE_TENANT_ID` if the Cognee server requires a tenant
+header. With a company registry, put `baseUrl`, `apiKey`, `datasetId`, and an
+optional `tenantId` in that company's private `cognee` object. Each company
+uses a distinct dataset.
+
+Reviewers can open a case and submit a question under **Past review decisions**.
+The lookup uses fixed expense topics and returns matching outcomes from that
+company's ledger. After a reviewer saves an approval or decline, Baskin queues
+its outcome for Cognee and retries publication if it fails. Baskin keeps free-text
+questions, decision notes, receipt details, and account identifiers in the app.
+
+### Restore verified owners of older expenses
+
+Back up the expense state and verify each unlinked manual expense against a
+submitter account in the same company. Store a private JSON array of objects
+with `expenseId` and `ownerId`. Set `BASKIN_LEGACY_EXPENSE_OWNERS_FILE` to its
+path on the server, or use the company's `legacyExpenseOwnersFile` field in
+registry mode. For Docker, put the file in the mounted data directory and use
+its container path. Baskin validates and saves the links on startup. The saved
+links persist after you remove the setting.
+
 ## Customize the review agent
 
 The Archil worker runs an AI SDK `ToolLoopAgent`. The provider endpoint must

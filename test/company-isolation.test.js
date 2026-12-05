@@ -7,9 +7,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { archilS3Storage } from '../archil-s3.js';
+import { loadCompanies } from '../companies.js';
 import { passwordRecord } from '../users.js';
 
 const live = process.env.BASKIN_TEST_ARCHIL_ISOLATION === '1';
+
+test('each company has its own Cognee dataset in registry mode', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'baskin-memory-companies-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const registry = join(folder, 'companies.json');
+  const env = { BASKIN_COMPANIES_FILE: registry, COGNEE_API_KEY: 'global-fixture-key' };
+  const cognee = { baseUrl: 'https://cognee.example', apiKey: 'company-fixture-key', datasetId: randomUUID() };
+  await writeFile(registry, JSON.stringify([{ id: 'alpha', cognee }, { id: 'beta' }]));
+  const companies = await loadCompanies(env);
+  assert.equal(companies.get('alpha').settings.COGNEE_DATASET_ID, cognee.datasetId);
+  assert.equal(companies.get('beta').settings.COGNEE_API_KEY, undefined);
+  await writeFile(registry, JSON.stringify([{ id: 'alpha', cognee }, { id: 'beta', cognee }]));
+  await assert.rejects(loadCompanies(env), /unique dataset/);
+});
 
 test('one API isolates two companies’ sessions, Ramp events, and data', { timeout: 150_000 }, async (t) => {
   const folder = await mkdtemp(join(tmpdir(), 'baskin-companies-'));

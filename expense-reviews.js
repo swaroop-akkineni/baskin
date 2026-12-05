@@ -4,6 +4,8 @@ import { makeSandboxWorker } from './sandbox.js';
 import { expenseWorkspaceFiles } from './expense-workspace.js';
 import { makeContextConnectors, normalizeCompany } from './expense-context.js';
 import { canReview } from './users.js';
+import { makeReviewMemory, reviewMemoryTopics } from './review-memory.js';
+import { assignLegacyExpenseOwners } from './legacy-expense-owners.js';
 
 function reject(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -74,36 +76,54 @@ function currentJustification(entry) {
         text: entry.report?.reason || 'The available record has no review explanation.' });
 }
 
-export async function makeExpenses({ storage, serialize, getPolicies, getPolicyVersion, ramp, auth, env = process.env }) {
+export async function makeExpenses({ storage, serialize, getPolicies, getPolicyVersion, ramp, auth, env = process.env,
+  reviewMemory = makeReviewMemory(env) }) {
   const stateKey = 'expenses/state.json';
   const receiptKey = (id) => 'expenses/receipts/' + id;
   const contextKey = 'company/context.json';
   const budgets = budgetConfig(env.EXPENSE_BUDGETS_JSON, storage.mode);
   const lookupContext = makeContextConnectors(env);
   let entries = await storage.read(stateKey) || {};
+  if (env.BASKIN_LEGACY_EXPENSE_OWNERS_FILE) {
+    const migrated = await assignLegacyExpenseOwners(entries, auth, env.BASKIN_LEGACY_EXPENSE_OWNERS_FILE);
+    if (migrated !== entries) await storage.write(stateKey, migrated);
+    entries = migrated;
+  }
   let queue = Promise.resolve();
   const jobs = new Set();
+  let memoryQueue = Promise.resolve();
+  const memoryJobs = new Set();
   const ownerOf = (entry) => entry.ownerId || (entry.source.kind === 'ramp' ?
     auth.rampOwner(entry.source.businessId, entry.expense?.rampUserId ?? entry.expense?.employeeReference) : null);
   const canSee = (entry, user) => entry && (canReview(user) || ownerOf(entry) === user.id);
   function view(entry, user) {
     const owner = ownerOf(entry);
-    const justification = currentJustification(entry);
-    if (canReview(user)) return { ...entry, justification, submittedBy: owner ? auth.getUser(owner)?.name || null : null };
+    const reviewer = canReview(user);
+    const legacyReview = entry.legacyReview && !reviewer;
+    const justification = legacyReview && entry.status !== 'queued' ?
+      { by: 'system', text: 'Contact a reviewer for the original review details for this expense.' } :
+      currentJustification(entry);
+    if (reviewer) {
+      const { memory, ...resolution } = entry.resolution ?? {};
+      return { ...entry, justification, ...(entry.resolution && { resolution }),
+        submittedBy: owner ? auth.getUser(owner)?.name || null : null,
+        reviewMemoryEnabled: Boolean(reviewMemory) };
+    }
     const { id, status, approvedMinor, submittedAt, reviewedAt, expense, report, agentNote, receipt } = entry;
     return {
-      id, status, approvedMinor, submittedAt, reviewedAt, justification, agentNote,
+      id, status, approvedMinor, submittedAt, reviewedAt, justification,
+      agentNote: legacyReview ? undefined : agentNote,
       source: { kind: entry.source.kind },
       ...(receipt && { receipt: { contentType: receipt.contentType, sizeBytes: receipt.sizeBytes } }),
       expense: expense && {
         merchant: expense.merchant, amountMinor: expense.amountMinor, currency: expense.currency,
         memo: expense.memo, receiptText: expense.receiptText,
       },
-      report: report && {
+      report: !legacyReview && report ? {
         category: report.category, tags: report.tags,
         policies: report.policies?.map(({ title, quote }) => ({ title, quote })),
         citations: report.citations?.filter(({ system, url }) => system === 'expense' || !!url),
-      },
+      } : undefined,
     };
   }
   const run = storage.mode === 'local' ? demoExpenseReview : await makeSandboxWorker({
@@ -118,6 +138,24 @@ export async function makeExpenses({ storage, serialize, getPolicies, getPolicyV
     await storage.write(stateKey, next);
     entries = next;
     return entry;
+  }
+
+  function scheduleMemory(entry) {
+    const memory = entry.resolution?.memory;
+    if (!reviewMemory || !memory || memory.dataId || memory.datasetId !== reviewMemory.datasetId ||
+        memoryJobs.has(memory.memoryId)) return;
+    const { memoryId, outcome, topics } = memory;
+    memoryJobs.add(memoryId);
+    memoryQueue = memoryQueue.then(async () => {
+      const dataId = await reviewMemory.remember({ memoryId, outcome, topics });
+      await serialize(async () => {
+        const current = entries[entry.id];
+        if (current?.resolution?.memory?.memoryId !== memoryId) return;
+        await save({ ...current, resolution: { ...current.resolution, memory: { ...memory, dataId } } });
+      });
+    }).catch((error) => {
+      console.warn('Could not publish expense decision to Cognee', error.name);
+    }).finally(() => memoryJobs.delete(memoryId));
   }
 
   function schedule(entry) {
@@ -137,6 +175,7 @@ export async function makeExpenses({ storage, serialize, getPolicies, getPolicyV
     let agentNote;
     try {
       if (entry.source.kind === 'ramp') expense = await ramp.fetchExpense(entry.source);
+      if (entry.legacyReview) expense = { ...expense, employeeReference: auth.employeeReference(entry.ownerId) };
       if (expense.nonExpense || !(expense.amountMinor > 0) || !supportedCurrency(expense.currency)) {
         report = { decision: 'escalate', reason: 'Verify the settlement amount, currency, or refund before deciding.' };
       } else {
@@ -205,21 +244,27 @@ export async function makeExpenses({ storage, serialize, getPolicies, getPolicyV
           retryable = true;
         }
       }
-      await save({
+      const completed = {
         ...entry, ...approved, expense, report, policyVersion, contextStatus, status, retryable, justification, agentNote,
         ownerId,
         reviewedAt: new Date().toISOString(),
-      });
+      };
+      delete completed.legacyReview;
+      await save(completed);
     });
   }
 
-  async function submit(id, source, expense, ownerId = null, attachment = null) {
+  async function submit(id, source, expense, ownerId = null, attachment = null, legacyId = null) {
     return serialize(async () => {
       const receipt = attachment && { contentType: attachment.content_type, sizeBytes: attachment.size_bytes,
         digest: createHash('sha256').update(attachment.data).digest('hex') };
-      const existing = entries[id];
+      const legacy = legacyId && entries[legacyId];
+      const existing = entries[id] ?? (legacy?.source?.kind === 'manual' && legacy.ownerId === ownerId ? legacy : null);
       if (existing) {
-        if (source.kind === 'manual' && (JSON.stringify(expense) !== JSON.stringify(existing.expense) ||
+        // Legacy requests used a client-supplied employee reference.
+        const previous = existing === legacy ?
+          { ...existing.expense, employeeReference: expense.employeeReference } : existing.expense;
+        if (source.kind === 'manual' && (JSON.stringify(expense) !== JSON.stringify(previous) ||
             receipt?.digest !== existing.receipt?.digest)) {
           reject(409, 'The idempotency key belongs to a different expense.');
         }
@@ -238,6 +283,11 @@ export async function makeExpenses({ storage, serialize, getPolicies, getPolicyV
   }
 
   for (const entry of Object.values(entries)) if (entry.status === 'queued') schedule(entry);
+  if (reviewMemory) {
+    const recover = () => Object.values(entries).forEach(scheduleMemory);
+    recover();
+    setInterval(recover, 30_000).unref();
+  }
 
   return {
     async saveCompany(records) {
@@ -265,8 +315,9 @@ export async function makeExpenses({ storage, serialize, getPolicies, getPolicyV
     },
     async submitManual(input, idempotencyKey, user, attachment) {
       if (idempotencyKey && !/^[\w-]{1,128}$/.test(idempotencyKey)) reject(400, 'Invalid idempotency key.');
+      const legacyId = idempotencyKey ? expenseId(['manual', idempotencyKey]) : null;
       const result = await submit(idempotencyKey ? expenseId(['manual', user.id, idempotencyKey]) : expenseId([randomUUID()]),
-        { kind: 'manual' }, manualExpense(input, auth.employeeReference(user.id)), user.id, attachment);
+        { kind: 'manual' }, manualExpense(input, auth.employeeReference(user.id)), user.id, attachment, legacyId);
       return { ...result, expense: view(result.expense, user) };
     },
     getReimbursement(id) {
@@ -290,12 +341,28 @@ export async function makeExpenses({ storage, serialize, getPolicies, getPolicyV
         return view(next, reviewer);
       });
     },
+    async ask(id, data, user) {
+      if (!user || !canReview(user)) reject(403, 'Reviewer access is required.');
+      const entry = entries[id];
+      if (!entry || (user.companyId && user.companyId !== storage.id)) reject(404, 'Expense not found.');
+      const question = inputText(data ?? {}, 'question', 500, true);
+      if (!reviewMemory) reject(503, 'Review memory is not configured.');
+      const documents = Object.values(entries).map((item) => item.resolution?.memory)
+        .filter((memory) => memory?.dataId && memory.datasetId === reviewMemory.datasetId);
+      try {
+        return { decisions: await reviewMemory.recall({ question, expense: entry.expense, documents }) };
+      } catch {
+        reject(502, 'Review memory is temporarily unavailable.');
+      }
+    },
     async decide(id, data, reviewer) {
-      const note = inputText(data, 'note', 1500, true);
+      if (!reviewer || !canReview(reviewer)) reject(403, 'Reviewer access is required.');
+      const note = inputText(data ?? {}, 'note', 1500, true);
       if (!['approve', 'decline'].includes(data.decision)) reject(400, 'Choose approve or decline.');
-      return serialize(async () => {
+      const next = await serialize(async () => {
         const entry = entries[id];
         if (!entry) reject(404, 'Expense not found.');
+        if (reviewer.companyId && reviewer.companyId !== storage.id) reject(404, 'Expense not found.');
         if (entry.status !== 'needs_review') reject(409, 'This expense is not awaiting review.');
         let approved = { approvedMinor: 0, budgetBucket: null };
         if (data.decision === 'approve') {
@@ -313,14 +380,19 @@ export async function makeExpenses({ storage, serialize, getPolicies, getPolicyV
           approved = resolveBudget(entries, budgets, expense.currency, eligible, bucket);
           if (!approved?.approvedMinor) reject(409, 'No funds are available in that budget and currency.');
         }
-        const next = await save({
-          ...entry, ...approved, status: data.decision === 'approve' ? 'approved' : 'declined',
-          justification: { by: 'reviewer', text: note + (data.decision === 'approve' &&
-            approved.approvedMinor < entry.expense.amountMinor ? ' Only part of the submitted amount was approved.' : '') },
-          resolution: { note, reviewerId: reviewer.id, reviewerName: reviewer.name, at: new Date().toISOString() }, retryable: false,
+        const status = data.decision === 'approve' ? 'approved' : 'declined';
+        const partial = status === 'approved' && approved.approvedMinor < entry.expense.amountMinor;
+        return save({
+          ...entry, ...approved, status,
+          justification: { by: 'reviewer', text: note + (partial ? ' Only part of the submitted amount was approved.' : '') },
+          resolution: { note, reviewerId: reviewer.id, reviewerName: reviewer.name, at: new Date().toISOString(),
+            ...(reviewMemory && { memory: { memoryId: randomUUID(), outcome: partial ? 'partially approved' : status,
+              topics: reviewMemoryTopics(entry.expense), datasetId: reviewMemory.datasetId } }) },
+          retryable: false,
         });
-        return view(next, reviewer);
       });
+      scheduleMemory(next);
+      return view(next, reviewer);
     },
   };
 }
